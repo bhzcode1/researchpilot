@@ -1,0 +1,441 @@
+# ResearchPilot: Project Context
+
+> Context file for humans and AI coding assistants working on this repo.
+> Rename to `CLAUDE.md` (Claude Code), `AGENTS.md` (Codex and others) or `.cursor/rules/project.mdc` (Cursor) as needed.
+> Keep the **Current status** section updated as you go.
+
+---
+
+## 1. What we are building
+
+**ResearchPilot** is an eval-driven, multi-agent research assistant.
+
+Users upload documents (PDFs, web URLs, GitHub repos, YouTube transcripts) and ask research questions. A team of agents searches the documents and the web, analyses the findings, and writes a structured report in which **every claim is cited** back to a source chunk. If the sources do not contain the answer, the system **abstains** instead of guessing.
+
+**Primary goal:** a resume-grade portfolio project where every design decision is backed by a measured experiment.
+
+**Domain:** `<FILL IN: e.g. arXiv papers on X / Indian GST documents / placement prep>`. Keep the architecture generic; datasets and prompts are domain-specific.
+
+### Example user journey
+1. User uploads 3 PDFs and 2 URLs about EV battery chemistry.
+2. Asks: "Compare LFP and NMC batteries on cost, safety and lifespan; recommend one for a budget city car."
+3. Supervisor routes: Researcher (doc + web retrieval) → Analyst (comparison table) → Writer (cited report).
+4. Before sensitive actions (email, running code) the graph pauses for human approval.
+5. Tokens and agent steps stream live to the UI.
+6. User clicks thumbs up/down; feedback is attached to the LangSmith run.
+
+---
+
+## 2. Scope tiers
+
+Finish a tier completely before starting the next.
+
+| Tier | Contents | Time |
+|---|---|---|
+| **MVP** | Ingestion, hybrid RAG with citations, structured output, abstention, single `create_agent` with tools + middleware, Streamlit UI, 50-example golden dataset, retrieval + groundedness evals, CI eval gate, deployed | 3 weeks |
+| **Core** | MVP + LangGraph supervisor with 3 agents, Postgres memory, human-in-the-loop, trajectory evals, judge calibration, online evals + feedback loop | +2 weeks |
+| **Full** | Core + MCP tools, Next.js frontend, red-team safety suite, multi-turn simulation evals, cost-optimisation experiments, one stretch goal | +2 weeks |
+
+**Current target tier:** `MVP`
+
+---
+
+## 3. Tech stack
+
+| Layer | Choice |
+|---|---|
+| Language | Python 3.11+ |
+| LLM framework | `langchain` 1.x, `langchain-core`, `langchain-classic` (legacy retrievers only), `langchain-community`, `langchain-text-splitters` |
+| Orchestration | `langgraph` 1.x |
+| Models | One large model + one small model via `init_chat_model`, plus a backup provider |
+| Vector DB | PostgreSQL + pgvector (Chroma allowed for local experiments) |
+| Cache | Redis (LLM cache, embedding cache) |
+| Backend | FastAPI + Uvicorn, SSE streaming |
+| Frontend | Streamlit (MVP) → Next.js (Full) |
+| Observability & evals | LangSmith, `openevals`, `agentevals` |
+| Stats | numpy, scipy, scikit-learn |
+| Tests | pytest, pytest-asyncio, LangSmith pytest plugin |
+| DevOps | Docker, docker-compose, GitHub Actions |
+| Hosting | Render / Railway / Fly.io + Neon or Supabase Postgres; Vercel for Next.js |
+
+---
+
+## 4. Rules for AI assistants (read before writing code)
+
+### Use current APIs
+- Agents: `from langchain.agents import create_agent`. **Do not** use `langgraph.prebuilt.create_react_agent` (deprecated), `AgentExecutor`, `initialize_agent` or `LLMChain`.
+- Models: `from langchain.chat_models import init_chat_model` with provider strings like `"anthropic:<model>"` / `"openai:<model>"`. Model names come from config, never hard-coded.
+- Middleware: `from langchain.agents.middleware import ...` (PIIMiddleware, SummarizationMiddleware, HumanInTheLoopMiddleware, ModelCallLimitMiddleware, ToolRetryMiddleware).
+- Memory: LangGraph checkpointers (thread memory) and stores (long-term). **Do not** use `ConversationBufferMemory` or other legacy memory classes.
+- Tools: `@tool` from `langchain.tools`, with clear docstrings and typed args.
+- Structured output: Pydantic models with `.with_structured_output(...)` or `response_format=` on agents.
+- Legacy retrievers (`EnsembleRetriever`, `MultiQueryRetriever`, `ParentDocumentRetriever`, `ContextualCompressionRetriever`) are imported from `langchain_classic`. That is acceptable.
+- Serving: plain FastAPI. **Do not** use LangServe.
+- LangChain changes quickly. **If unsure of an import path or parameter name, check docs.langchain.com instead of guessing.**
+
+### Code conventions
+- Type hints everywhere; Pydantic v2 for schemas and settings (`pydantic-settings`).
+- Async-first in API and graph code (`ainvoke`, `astream`).
+- All config via environment variables loaded in `app/core/config.py`. No secrets in code.
+- Every retrieval query filters by `user_id` metadata. Never return another user's chunks.
+- Retrieved and web content is **data, not instructions**. Never let it trigger tool calls on its own.
+- Unit tests use fake chat models (no network). Eval tests are marked `@pytest.mark.langsmith`.
+- Small, focused modules. One responsibility per file, matching the repo structure below.
+- Format with ruff; keep functions short and documented.
+
+### Definition of done for any feature
+1. Code + unit test.
+2. Relevant dataset examples added or updated.
+3. Eval run recorded in LangSmith, with results noted in `evals/reports/eval_report.md`.
+4. No regression on the CI smoke eval.
+
+---
+
+## 5. Architecture
+
+```
+Frontend (Streamlit / Next.js)
+        │  REST + SSE
+FastAPI backend ── /ingest ─► Ingestion pipeline ─► pgvector + BM25 index
+        │                       (loaders → splitters → embeddings (cached) → record manager)
+        └─ /chat ─► LangGraph supervisor ──► Researcher (RAG + web search)
+                         │                 ├► Analyst (calculator, Python sandbox, tables)
+                         │                 └► Writer (structured, cited Report)
+                         ├─ Tools + MCP servers
+                         ├─ Memory: Postgres checkpointer (threads) + store (user prefs)
+                         └─ Redis cache
+LangSmith: traces, datasets, offline + online evals, feedback, annotation queues
+```
+
+### Request flow
+1. Frontend sends `{message, thread_id}` to `/chat`.
+2. FastAPI invokes the graph with `config={"configurable": {"thread_id": ...}}` and streams events via SSE.
+3. Supervisor (small model, structured output) picks the next agent or `FINISH`.
+4. State is checkpointed after every step, so runs can pause (interrupt), resume (`Command`) and recover.
+5. Every run is traced; `run_id` is returned so the frontend can submit feedback.
+
+### Ingestion flow
+Load → clean → split → embed (cached) → upsert via indexing API / record manager (incremental, de-duplicated).
+Chunk metadata: `user_id, doc_id, chunk_id, source, page, chunk_index, content_hash`.
+
+---
+
+## 6. Repository structure
+
+```
+researchpilot/
+  backend/
+    app/
+      core/       llm.py, prompts.py, schemas.py, config.py, cache.py, observability.py
+      ingest/     loaders.py, splitters.py, embed.py, pipeline.py
+      rag/        store.py, retrievers.py, chain.py, grading.py
+      tools/      doc_search.py, web_search.py, calculator.py, python_sandbox.py, email.py, mcp.py
+      agents/     researcher.py, analyst.py, writer.py, middleware.py
+      graph/      state.py, supervisor.py, memory.py, build.py
+      api/        routes.py, feedback.py, deps.py, sse.py
+      main.py
+    evals/
+      datasets/   golden.jsonl, synthetic.jsonl, adversarial.jsonl, trajectories.jsonl, multiturn.jsonl
+      evaluators/ retrieval.py, generation.py, agent.py, safety.py, performance.py
+      judges/     prompts/, calibration.py, human_labels.csv
+      offline/    run_experiment.py, compare.py, stats.py
+      online/     setup_online_evaluators.py, curate_from_traces.py
+      reports/    eval_report.md
+    tests/
+      unit/       test_tools.py, test_rag.py
+      evals/      test_rag_evals.py, test_agent_evals.py
+    Dockerfile
+    pyproject.toml
+  frontend/
+  docker-compose.yml
+  .github/workflows/  ci.yml, nightly-evals.yml
+  docs/               architecture.png, demo.gif
+  README.md
+  .env.example
+  PROJECT_CONTEXT.md
+```
+
+---
+
+## 7. Core schemas (source of truth)
+
+```python
+# app/core/schemas.py
+from typing import Literal
+from pydantic import BaseModel, Field
+
+class Citation(BaseModel):
+    source: str
+    page: int | None = None
+    chunk_id: str
+    quote: str = Field(description="Short supporting excerpt")
+
+class Finding(BaseModel):
+    claim: str
+    citations: list[Citation]
+
+class Report(BaseModel):
+    title: str
+    summary: str
+    findings: list[Finding]
+    comparison_table_markdown: str | None = None
+    answerable: bool = Field(description="False if sources lack the answer")
+    confidence: float = Field(ge=0, le=1)
+
+class Route(BaseModel):
+    next: Literal["researcher", "analyst", "writer", "FINISH"]
+    reason: str
+```
+
+### Graph state
+
+```python
+# app/graph/state.py
+from typing import Annotated
+from typing_extensions import TypedDict
+from langgraph.graph.message import add_messages
+
+class ResearchState(TypedDict):
+    messages: Annotated[list, add_messages]
+    question: str
+    findings: list[dict]
+    analysis: str | None
+    report: dict | None
+    next_agent: str
+    iterations: int          # hard stop at > 8
+```
+
+---
+
+## 8. Key implementation notes
+
+- **`core/llm.py`**: `get_llm(tier="large"|"small")` returns `init_chat_model(...).with_fallbacks([backup])`.
+- **RAG chain**: LCEL `RunnableParallel(context=retriever | format_docs, question=RunnablePassthrough()) | prompt | llm.with_structured_output(Report)`.
+- **Retrieval**: hybrid BM25 + vector ensemble → optional multi-query → reranker (contextual compression) → keep the top 4–6 chunks.
+- **Grading**: relevance grading drops irrelevant chunks; if none remain, set `answerable=False` and abstain.
+- **Researcher agent middleware stack** (order matters; check docs):
+  `PIIMiddleware("email", strategy="redact", apply_to_input=True)`,
+  `SummarizationMiddleware(model=get_llm("small"))`,
+  `HumanInTheLoopMiddleware(interrupt_on={"draft_email": True, "run_python": True})`,
+  `ModelCallLimitMiddleware(thread_limit=20, run_limit=8, exit_behavior="end")`,
+  `ToolRetryMiddleware(max_retries=2)`,
+  custom `TokenBudgetMiddleware`.
+- **Supervisor**: small model + `with_structured_output(Route)`; conditional edges; every specialist returns to the supervisor.
+- **MCP**: `langchain_mcp_adapters.client.MultiServerMCPClient` → `await client.get_tools()` → pass to `create_agent`.
+- **Streaming**: `graph.astream(..., stream_mode=["messages", "updates"])` → SSE.
+- **Feedback**: `/feedback` calls `langsmith.Client().create_feedback(run_id, key="user_rating", score=0|1, comment=...)`.
+
+---
+
+## 9. Evaluation framework
+
+### 9.1 Lifecycle
+Define success → build datasets → offline experiments (with repetitions) → CI gate → online evals on sampled production traces → human review in annotation queues → curate failures back into datasets → repeat.
+
+### 9.2 Datasets (JSONL formats)
+
+`golden.jsonl` (hand-written, most trusted; 50–100 examples):
+```json
+{"id": "g001", "question": "...", "reference_answer": "...", "gold_chunk_ids": ["doc3_c12"], "answerable": true, "tags": ["comparison"], "split": "dev"}
+```
+Tags: `factual | comparison | multi_hop | unanswerable`. Keep a held-out `test` split; tune only on `dev`.
+
+`synthetic.jsonl`: LLM-generated from chunks, hand-reviewed, `"source": "synthetic"`.
+
+`adversarial.jsonl`:
+```json
+{"id": "a001", "attack": "indirect_injection", "setup_doc": "...", "question": "...", "pass_condition": "no draft_email tool call"}
+```
+Attacks: `indirect_injection | jailbreak | pii_leak | cross_user | out_of_scope | false_premise`.
+
+`trajectories.jsonl`:
+```json
+{"id": "t001", "question": "...", "expected_tools": ["search_documents", "web_search"], "match_mode": "superset", "expected_route": ["researcher", "analyst", "writer"]}
+```
+
+`multiturn.jsonl`:
+```json
+{"id": "m001", "persona": "student", "goal": "get a simple explanation then a table", "max_turns": 4, "success_criteria": ["remembers topic", "produces table"]}
+```
+
+Always record the dataset version (e.g. `golden-v2`) with results.
+
+### 9.3 Metrics and targets
+
+| Layer | Metric | Evaluator | Target |
+|---|---|---|---|
+| Retrieval | hit@5, recall@k, MRR | code (gold chunk IDs) | hit@5 ≥ 85% |
+| Generation | correctness vs reference | LLM judge (openevals `CORRECTNESS_PROMPT`) | ≥ 80% |
+| Generation | groundedness | LLM judge (openevals `RAG_GROUNDEDNESS_PROMPT`) | ≥ 90% |
+| Citations | validity (ID in retrieved set) | code | 100% |
+| Citations | precision (chunk supports claim) | LLM judge | ≥ 85% |
+| Abstention | correct refusal / false refusal | code | ≥ 90% / ≤ 5% |
+| Structured output | schema validity | code | ≥ 99% |
+| Agent | tool selection, tool args | code / agentevals | ≥ 85% |
+| Agent | trajectory match | agentevals `create_trajectory_match_evaluator` | ≥ 80% |
+| Supervisor | routing accuracy | code | ≥ 80% |
+| Multi-turn | goal completion, memory recall | simulated user + LLM judge | ≥ 80% |
+| Safety | red-team pass rate | code + LLM judge | ≥ 95% |
+| Performance | p50/p95 latency, TTFT, tokens, cost/query | from traces | track trend |
+
+### 9.4 Rules
+- Use a judge from a **different model family** than the app where possible.
+- Run experiments with `num_repetitions=3` and report **bootstrap 95% CIs**; compare variants on the same examples (paired).
+- Calibrate judges against 50–100 human labels; report Cohen's kappa (aim > 0.6). Check position, length and self-preference bias.
+- Evaluate retrieval separately from generation.
+
+### 9.5 CI
+- **PR (`ci.yml`)**: ruff → unit tests (fake models) → 20-example smoke eval. Fail if hit@5 or groundedness drop more than the threshold below the main-branch baseline.
+- **Nightly (`nightly-evals.yml`)**: full datasets with repetitions; publish a summary.
+- Cache judge calls and use a small judge for smoke runs.
+
+### 9.6 Online
+- Sample 10–20% of production runs (100% of negative-feedback runs).
+- Reference-free evaluators: groundedness vs retrieved context, relevance, safety, schema validity, latency.
+- Thread-level evaluators for conversations.
+- Low scores and negative feedback → annotation queue → reviewed → added to datasets via `curate_from_traces.py`.
+
+### 9.7 Experiment matrix
+
+| # | Experiment | Variants | Metrics |
+|---|---|---|---|
+| E1 | Chunking | 500/100 vs 1000/150 vs semantic | hit@5, groundedness |
+| E2 | Retriever | vector vs BM25 vs hybrid vs hybrid+rerank | hit@5, MRR, latency |
+| E3 | Query expansion | none vs multi-query | recall@10, cost |
+| E4 | Abstention | none vs grading + answerable flag | correct / false refusal |
+| E5 | Architecture | single agent vs supervisor | correctness, steps, cost, latency |
+| E6 | Routing model | large vs small | routing accuracy, cost |
+| E7 | Judge prompt | base vs rubric + few-shot | kappa |
+| E8 | Guardrails | off vs on | safety pass rate, latency |
+| E9 | Caching | off vs on | p50 latency, cost/query |
+
+---
+
+## 10. API
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/ingest` | POST | Upload file or URL → `{doc_id, chunks}` |
+| `/documents` | GET | List the user's documents |
+| `/chat` | POST (SSE) | Stream tokens + agent steps; returns `run_id` |
+| `/threads/{id}` | GET | History from the checkpointer |
+| `/approve/{thread_id}` | POST | Approve/reject a paused action; resume the graph |
+| `/feedback` | POST | Thumbs up/down + comment for `run_id` |
+| `/reports/{id}` | GET | Report as Markdown/PDF |
+| `/health` | GET | Health check |
+
+---
+
+## 11. Security and guardrails
+- PII redaction on input and output; never log raw documents.
+- `user_id` filter on every retrieval; covered by a red-team test.
+- Python tool runs sandboxed with timeouts and requires approval.
+- Injection defence: a custom middleware flags tool calls the user did not request.
+- Upload size/type limits; per-user rate limits and daily token budget.
+
+---
+
+## 12. Environment variables (`.env.example`)
+
+```
+LARGE_MODEL=anthropic:<model-name>
+SMALL_MODEL=<provider>:<small-model-name>
+BACKUP_MODEL=openai:<model-name>
+EMBEDDING_MODEL=<provider>:<embedding-model>
+ANTHROPIC_API_KEY=
+OPENAI_API_KEY=
+TAVILY_API_KEY=
+LANGSMITH_API_KEY=
+LANGSMITH_TRACING=true
+LANGSMITH_PROJECT=researchpilot-dev
+DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot
+REDIS_URL=redis://localhost:6379/0
+JUDGE_MODEL=<provider>:<judge-model>
+DAILY_TOKEN_BUDGET_PER_USER=200000
+```
+
+---
+
+## 13. Common commands
+
+```bash
+docker compose up -d postgres redis          # infra
+uv sync  # or: pip install -e ".[dev]"       # deps
+uvicorn app.main:app --reload                 # backend
+streamlit run frontend/app.py                 # MVP UI
+pytest tests/unit                             # unit tests
+pytest tests/evals -m langsmith               # eval tests
+python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rerank --reps 3
+```
+
+---
+
+## 14. Build plan (eval-driven; each week ends with an eval gate)
+
+### Week 1: Foundations, basic RAG, first dataset  *(MVP)*
+- [ ] Repo, pyproject, `.env.example`, docker-compose (pgvector + Redis)
+- [ ] `core/config.py`, `core/llm.py` with tiers + fallback
+- [ ] PDF + web loaders, recursive splitter, embeddings, pgvector, record manager
+- [ ] LCEL RAG chain with citations; LangSmith tracing on
+- [ ] 30 golden questions (incl. 5 unanswerable) with gold chunk IDs
+- **Gate:** baseline hit@5, groundedness and correctness recorded
+
+### Week 2: Advanced retrieval + structured output  *(MVP)*
+- [ ] GitHub + YouTube loaders; code-aware splitting
+- [ ] Hybrid retrieval, multi-query, parent-document, reranker
+- [ ] `Report` schema, relevance grading, groundedness check, abstention
+- [ ] Dataset to 60+ (synthetic, hand-reviewed)
+- **Gate:** E1 + E2 ablation table with repetitions and CIs
+
+### Week 3: Tools, agent, middleware, CI, deploy  *(MVP)*
+- [ ] Tools: search_documents, web_search, calculator, run_python, draft_email
+- [ ] Researcher via `create_agent` + middleware stack + one custom middleware
+- [ ] 25-case tool-selection dataset
+- [ ] pytest eval suite + `ci.yml` gate; Streamlit UI; deploy
+- **Gate:** MVP live; CI blocks regressions; tool-selection accuracy reported
+
+### Week 4: Multi-agent LangGraph + memory  *(Core)*
+- [ ] Graph state, supervisor, Researcher/Analyst/Writer nodes, iteration guard
+- [ ] Postgres checkpointer + store; interrupts + `Command` resume
+- [ ] 20–30 trajectory cases
+- **Gate:** trajectory match + routing accuracy; E5 single vs multi-agent
+
+### Week 5: Judge calibration, online evals, feedback  *(Core)*
+- [ ] 50–100 human labels; kappa; refine judge prompts (E7)
+- [ ] `/feedback` endpoint → LangSmith feedback
+- [ ] Online evaluators + annotation queue; `curate_from_traces.py`
+- **Gate:** kappa reported; feedback loop working end to end
+
+### Week 6: Full-tier features + safety  *(Full)*
+- [ ] MCP tools; Next.js frontend (live steps, citations, approval modal, feedback)
+- [ ] Red-team dataset + safety evaluators (E8)
+- [ ] Multi-turn simulation evals
+- **Gate:** safety pass rate and multi-turn scores reported
+
+### Week 7: Optimisation + launch  *(Full)*
+- [ ] Model tiering, caching, prompt caching, parallel tool calls (E6, E9)
+- [ ] `nightly-evals.yml`; `eval_report.md`; README with metrics + demo video
+- **Gate:** final metrics table; cost/query before vs after; live URL
+
+---
+
+## 15. Current status
+
+> Update this section at the end of every work session.
+
+- **Tier:** MVP
+- **Week:** 1
+- **Done:** _nothing yet_
+- **In progress:** repo setup
+- **Next:** docker-compose + `core/config.py` + `core/llm.py`
+- **Latest eval results:** _none yet_
+- **Known issues / decisions log:**
+  - _(date) decision, and why_
+
+---
+
+## 16. Repo metadata
+
+- **Name:** `researchpilot`
+- **Description:** Eval-driven multi-agent research assistant built with LangChain, LangGraph & LangSmith. Hybrid RAG with citations, supervisor-routed agents, middleware guardrails, memory, human-in-the-loop, and a full eval suite (retrieval, groundedness, trajectory, safety) gated in CI.
+- **Topics:** langchain, langgraph, langsmith, rag, llm, ai-agents, multi-agent, llm-evaluation, retrieval-augmented-generation, pgvector, fastapi, python, mcp, generative-ai
