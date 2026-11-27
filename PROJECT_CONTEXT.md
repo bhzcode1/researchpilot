@@ -431,10 +431,11 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 - **In progress:** none
 - **Next:** step 3, `core/schemas.py`
 - **Blocked / pending verification:**
-  - Containers not started: Docker Desktop engine fails ("unable to start"); WSL has no distributions installed
   - No live model call yet: needs `.env` with `GOOGLE_API_KEY` + `GROQ_API_KEY`
+- **Infra verified (2026-11-28):** Postgres 17.1 + pgvector 0.8.7 and Redis 7 healthy via docker compose; reachable from Python
 - **Latest eval results:** _none yet_
 - **Known issues / decisions log:**
+  - 2026-11-28: Docker engine failed because the WSL 2 kernel was missing; fixed with `wsl --update`.
   - 2026-11-27: free-tier models (Gemini large, Groq small and backup) because no paid API keys. Backup is a different provider than the large model so outages fail over.
   - 2026-11-27: local HuggingFace embeddings (`BAAI/bge-small-en-v1.5`), free and no key needed.
   - 2026-11-27: judge uses the same provider as the app (Gemini), which goes against §9.4. Risk of self-preference bias; revisit in E7 judge calibration.
