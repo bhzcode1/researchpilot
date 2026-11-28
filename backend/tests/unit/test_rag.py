@@ -4,7 +4,7 @@ from langchain_core.runnables import RunnableLambda
 
 from app.core.schemas import Report
 from app.rag.chain import build_rag_chain, format_docs
-from app.rag.retrievers import get_retriever
+from app.rag.retrievers import RETRIEVERS, get_bm25_retriever
 
 DOCS = [
     Document(
@@ -66,6 +66,27 @@ def test_format_docs_marks_empty_context():
     assert format_docs([]) == "(no sources found)"
 
 
-def test_retriever_requires_user_id():
+@pytest.mark.parametrize("name", sorted(RETRIEVERS))
+def test_every_retriever_requires_user_id(name):
     with pytest.raises(ValueError):
-        get_retriever("")
+        RETRIEVERS[name]("")
+
+
+def test_bm25_ranks_exact_term_match_first_and_respects_k():
+    docs = [
+        Document(page_content=t, metadata={"chunk_id": f"c{i}"})
+        for i, t in enumerate(
+            [
+                "LoRA freezes the pretrained weights.",
+                "BERT uses BooksCorpus and Wikipedia.",
+                "Attention heads run in parallel.",
+                "Dropout is applied to residuals.",
+            ]
+        )
+    ]
+    got = get_bm25_retriever("u1", k=2, docs=docs).invoke("Which corpora? booksCorpus, wikipedia")
+    assert [d.metadata["chunk_id"] for d in got][:1] == ["c1"] and len(got) == 2
+
+
+def test_bm25_empty_corpus_returns_nothing():
+    assert get_bm25_retriever("u1", docs=[]).invoke("anything") == []

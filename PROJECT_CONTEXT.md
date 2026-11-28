@@ -434,8 +434,17 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
   - Step 6: golden dataset `evals/datasets/golden.jsonl` (`golden-v1`, 30 questions with gold chunk IDs) + `evals/corpus.py` to ingest the eval corpus; shape test in `tests/unit/test_golden.py`
   - Step 7: offline evals (`evals/evaluators/`, `evals/offline/run_experiment.py`, `stats.py`): hit@5, recall@5, MRR, citation validity, abstention (code) + correctness and groundedness (openevals judges), LangSmith experiments, bootstrap CIs. Baseline recorded below
   - Week 2 step 1: ablation-ready runner. `RETRIEVERS` registry in `rag/retrievers.py`; `run_experiment --retriever <name> --k N --retrieval-only` (retrieval metrics only, no LLM calls, ~0.07s/query); p50 latency in the summary; waits for LangSmith ingest before summarizing. Retrieval-only vector k=5 reproduces the baseline (hit@5 0.82, recall@5 0.69, MRR 0.57; `golden-v1-dev-vector-k5-retrieval-e6a718b4`)
-- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid, 3 reranker, 4 multi-query + parent-doc, 5 chunking E1 with chunk-id-free gold matching, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v2 + gate)
-- **Next:** step 2 (BM25 + hybrid). Re-run the baseline once Gemini works, with Gemini answering and qwen judging
+  - Week 2 step 2: `bm25` (rank_bm25 over the user's chunks loaded from Postgres, `\w+` lowercase tokens; in-memory, rebuilt per retriever) and `hybrid` (vector + BM25 top-20 each, RRF with equal weights, top-k) in `RETRIEVERS`. E2 retrieval-only on golden-v1 dev, 1 rep (deterministic):
+
+    | Retriever | hit@5 | recall@5 | MRR | p50 latency |
+    |---|---|---|---|---|
+    | vector | 0.82 [0.65, 1.00] | 0.69 | 0.57 | 0.07s |
+    | bm25 | 0.76 [0.59, 0.94] | 0.67 | 0.65 | <0.01s |
+    | hybrid | **0.88** [0.71, 1.00] | **0.78** | **0.66** | 0.07s |
+
+    Still missed by all: "BERT corpora" (gold at hybrid rank 16, so reranking top-20 can fix it) and "LoRA A/B init" (gold not in top-20; needs multi-query or chunking)
+- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker, 4 multi-query + parent-doc, 5 chunking E1 with chunk-id-free gold matching, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v2 + gate)
+- **Next:** step 3 (cross-encoder rerank over hybrid top-20). Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
   - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day
