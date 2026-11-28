@@ -433,8 +433,9 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
   - Step 5: RAG chain (`rag/chain.py`, `rag/retrievers.py`, `core/prompts.py`): vector retriever (k=5, user_id filter required) → chunks tagged with chunk_id/source/page → `Report`. Returns `{question, docs, report}` for evals; citation source/page filled from the cited chunk. LangSmith tracing verified
   - Step 6: golden dataset `evals/datasets/golden.jsonl` (`golden-v1`, 30 questions with gold chunk IDs) + `evals/corpus.py` to ingest the eval corpus; shape test in `tests/unit/test_golden.py`
   - Step 7: offline evals (`evals/evaluators/`, `evals/offline/run_experiment.py`, `stats.py`): hit@5, recall@5, MRR, citation validity, abstention (code) + correctness and groundedness (openevals judges), LangSmith experiments, bootstrap CIs. Baseline recorded below
-- **In progress:** none
-- **Next:** week 2 (advanced retrieval: E1 chunking, E2 retriever ablations). Re-run the baseline once Gemini works, with Gemini answering and qwen judging
+  - Week 2 step 1: ablation-ready runner. `RETRIEVERS` registry in `rag/retrievers.py`; `run_experiment --retriever <name> --k N --retrieval-only` (retrieval metrics only, no LLM calls, ~0.07s/query); p50 latency in the summary; waits for LangSmith ingest before summarizing. Retrieval-only vector k=5 reproduces the baseline (hit@5 0.82, recall@5 0.69, MRR 0.57; `golden-v1-dev-vector-k5-retrieval-e6a718b4`)
+- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid, 3 reranker, 4 multi-query + parent-doc, 5 chunking E1 with chunk-id-free gold matching, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v2 + gate)
+- **Next:** step 2 (BM25 + hybrid). Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
   - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day

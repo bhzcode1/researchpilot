@@ -1,11 +1,13 @@
 """Run the RAG chain over a golden dataset in LangSmith and print metrics with 95% bootstrap CIs.
 
 python -m evals.offline.run_experiment --dataset golden-v1 --split dev --reps 3
+python -m evals.offline.run_experiment --retriever vector --k 5 --retrieval-only --reps 1  # no LLM
 """
 
 import argparse
 import json
 import statistics
+import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from langsmith import Client
 
 from app.core.config import get_settings
 from app.rag.chain import build_rag_chain, format_docs
+from app.rag.retrievers import RETRIEVERS
 from evals.corpus import EVAL_USER, ingest_corpus
 from evals.evaluators.generation import abstention, citations, make_judges, retrieval
 from evals.offline.stats import bootstrap_ci
@@ -47,6 +50,11 @@ def main() -> None:
     ap.add_argument("--split", default="dev", help="dev | test | all")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")
+    ap.add_argument("--retriever", default="vector", choices=sorted(RETRIEVERS))
+    ap.add_argument("--k", type=int, default=5)
+    ap.add_argument(
+        "--retrieval-only", action="store_true", help="score retrieval only; no LLM calls"
+    )
     ap.add_argument("--concurrency", type=int, default=1)
     ap.add_argument("--summarize", metavar="EXPERIMENT", help="only re-read an existing experiment")
     args = ap.parse_args()
@@ -58,37 +66,68 @@ def main() -> None:
         return
     ensure_dataset(client, args.dataset)
     ingest_corpus()  # idempotent; guarantees gold chunk_ids exist
-    # shortcut: blanket retry for free-tier rate limits (Groq 1000 out tok/min); drop on paid tier
-    chain = build_rag_chain(EVAL_USER).with_retry(
-        stop_after_attempt=8, exponential_jitter_params={"initial": 15, "max": 90}
-    )
+    retriever = RETRIEVERS[args.retriever](EVAL_USER, k=args.k)
+    variant = f"{args.retriever}-k{args.k}"
 
-    def target(inputs: dict) -> dict:
-        out = chain.invoke(inputs["question"])
-        return {
-            "report": out["report"].model_dump(),
-            "retrieved_ids": [d.metadata["chunk_id"] for d in out["docs"]],
-            "context": format_docs(out["docs"]),
-        }
+    if args.retrieval_only:
+        judge = None
+
+        def target(inputs: dict) -> dict:
+            docs = retriever.invoke(inputs["question"])
+            return {"retrieved_ids": [d.metadata["chunk_id"] for d in docs]}
+
+        evaluators = [retrieval]
+        prefix = f"{args.dataset}-{args.split}-{variant}-retrieval"
+    else:
+        # shortcut: blanket retry for free-tier rate limits (Groq 1000 out tok/min); drop when paid
+        chain = build_rag_chain(EVAL_USER, retriever=retriever).with_retry(
+            stop_after_attempt=8, exponential_jitter_params={"initial": 15, "max": 90}
+        )
+
+        def target(inputs: dict) -> dict:
+            out = chain.invoke(inputs["question"])
+            return {
+                "report": out["report"].model_dump(),
+                "retrieved_ids": [d.metadata["chunk_id"] for d in out["docs"]],
+                "context": format_docs(out["docs"]),
+            }
+
+        evaluators = [retrieval, citations, abstention, *make_judges(judge)]
+        prefix = f"{args.dataset}-{args.split}-{variant}"
 
     splits = None if args.split == "all" else [args.split]
     results = client.evaluate(
         target,
         data=client.list_examples(dataset_name=args.dataset, splits=splits),
-        evaluators=[retrieval, citations, abstention, *make_judges(judge)],
-        experiment_prefix=f"{args.dataset}-{args.split}-vector-k5",
+        evaluators=evaluators,
+        experiment_prefix=prefix,
         num_repetitions=args.reps,
         max_concurrency=args.concurrency,
         metadata={
             "dataset": args.dataset,
             "split": args.split,
-            "retriever": "vector-k5",
-            "large_model": get_settings().large_model,
+            "retriever": variant,
+            "retrieval_only": args.retrieval_only,
+            "large_model": None if args.retrieval_only else get_settings().large_model,
             "judge": judge,
         },
     )
 
+    wait_for_ingest(client, results.experiment_name, expected=sum(1 for _ in results))
     summarize(client, results.experiment_name, judge)
+
+
+def wait_for_ingest(client: Client, experiment: str, expected: int, tries: int = 30) -> None:
+    """LangSmith ingests runs and feedback async; fast runs finish before they're queryable."""
+    for _ in range(tries):
+        runs = list(client.list_runs(project_name=experiment, is_root=True))
+        ids = {r.id for r in runs if not r.error}  # errored runs get no feedback
+        if len(runs) >= expected and (
+            not ids or {f.run_id for f in client.list_feedback(run_ids=list(ids))} >= ids
+        ):
+            return
+        time.sleep(2)
+    print(f"warning: {experiment} not fully ingested after {tries * 2}s; re-run with --summarize")
 
 
 def summarize(client: Client, experiment: str, judge: str | None = None) -> dict:
@@ -104,7 +143,9 @@ def summarize(client: Client, experiment: str, judge: str | None = None) -> dict
             per_example[f.key][ok[f.run_id]].append(float(f.score))
 
     reps = Counter(ok.values())
+    secs = [(r.end_time - r.start_time).total_seconds() for r in runs if not r.error and r.end_time]
     summary = {
+        "latency_s_p50": statistics.median(secs) if secs else None,
         "experiment": experiment,
         "judge": judge,
         "runs_ok": len(ok),
@@ -114,6 +155,8 @@ def summarize(client: Client, experiment: str, judge: str | None = None) -> dict
         "metrics": {},
     }
     print(f"\n{experiment}  runs ok={len(ok)} failed={len(runs) - len(ok)} examples={len(reps)}")
+    if secs:
+        print(f"latency p50 {statistics.median(secs):.2f}s")
     print(f"{'metric':<18}{'mean':>7}  95% CI          n_examples")
     for key in sorted(per_example):
         xs = [statistics.fmean(v) for v in per_example[key].values()]

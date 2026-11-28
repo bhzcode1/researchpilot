@@ -12,3 +12,7 @@ def get_retriever(user_id: str, k: int = 5) -> BaseRetriever:
         raise ValueError("user_id is required for retrieval")
     vs = get_vector_store(get_embeddings())
     return vs.as_retriever(search_kwargs={"k": k, "filter": {"user_id": user_id}})
+
+
+# name -> factory(user_id, k); evals pick a variant by name (E2 ablations)
+RETRIEVERS = {"vector": get_retriever}
