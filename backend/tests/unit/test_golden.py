@@ -1,0 +1,23 @@
+import json
+from pathlib import Path
+
+from app.ingest.pipeline import _hash
+from evals.corpus import EVAL_USER, SOURCES
+
+GOLDEN = Path(__file__).parents[2] / "evals/datasets/golden.jsonl"
+ROWS = [json.loads(line) for line in GOLDEN.read_text("utf-8").splitlines()]
+
+
+def test_golden_shape():
+    assert len(ROWS) == 30 and len({r["id"] for r in ROWS}) == 30
+    assert sum(not r["answerable"] for r in ROWS) == 5
+    assert {r["split"] for r in ROWS} == {"dev", "test"}
+    tags = {"factual", "comparison", "multi_hop", "unanswerable"}
+    assert all(r["tags"] and set(r["tags"]) <= tags for r in ROWS)
+
+
+def test_gold_chunks_match_answerability_and_corpus():
+    doc_ids = {_hash(f"{EVAL_USER}:{s}") for s in SOURCES}
+    for r in ROWS:
+        assert bool(r["gold_chunk_ids"]) == r["answerable"] == (r["reference_answer"] is not None)
+        assert all(g.split("_c")[0] in doc_ids for g in r["gold_chunk_ids"]), r["id"]

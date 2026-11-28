@@ -14,7 +14,7 @@ Users upload documents (PDFs, web URLs, GitHub repos, YouTube transcripts) and a
 
 **Primary goal:** a resume-grade portfolio project where every design decision is backed by a measured experiment.
 
-**Domain:** `<FILL IN: e.g. arXiv papers on X / Indian GST documents / placement prep>`. Keep the architecture generic; datasets and prompts are domain-specific.
+**Domain:** ML/NLP arXiv papers (eval corpus: Transformer, BERT, RAG, LoRA; see `backend/evals/corpus.py`). Keep the architecture generic; datasets and prompts are domain-specific.
 
 ### Example user journey
 1. User uploads 3 PDFs and 2 URLs about EV battery chemistry.
@@ -377,7 +377,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 - [ ] `core/config.py`, `core/llm.py` with tiers + fallback
 - [ ] PDF + web loaders, recursive splitter, embeddings, pgvector, record manager
 - [ ] LCEL RAG chain with citations; LangSmith tracing on
-- [ ] 30 golden questions (incl. 5 unanswerable) with gold chunk IDs
+- [x] 30 golden questions (incl. 5 unanswerable) with gold chunk IDs
 - **Gate:** baseline hit@5, groundedness and correctness recorded
 
 ### Week 2: Advanced retrieval + structured output  *(MVP)*
@@ -431,13 +431,15 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
   - Step 3: `core/schemas.py` (Citation, Finding, Report, Route) + validation tests
   - Step 4: ingestion (PDF + web loaders, 1000/150 splitter, HF embeddings cached in Redis, `PGVectorStore` with `user_id`/`doc_id` columns, SQL record manager). Live check on the Transformer paper: 49 chunks, re-ingest adds 0, user filter isolates users
   - Step 5: RAG chain (`rag/chain.py`, `rag/retrievers.py`, `core/prompts.py`): vector retriever (k=5, user_id filter required) → chunks tagged with chunk_id/source/page → `Report`. Returns `{question, docs, report}` for evals; citation source/page filled from the cited chunk. LangSmith tracing verified
+  - Step 6: golden dataset `evals/datasets/golden.jsonl` (`golden-v1`, 30 questions with gold chunk IDs) + `evals/corpus.py` to ingest the eval corpus; shape test in `tests/unit/test_golden.py`
 - **In progress:** none
-- **Next:** step 6, golden dataset (needs the domain and source documents from the user)
+- **Next:** step 7, baseline evals on `golden-v1`
 - **Blocked / pending verification:**
-  - No live model call yet: needs `.env` with `GOOGLE_API_KEY` + `GROQ_API_KEY`
+  - Gemini returns 402 (prepaid credits depleted), so every large/judge call falls back to Groq qwen until billing is fixed
 - **Infra verified (2026-11-28):** Postgres 17.1 + pgvector 0.8.7 and Redis 7 healthy via docker compose; reachable from Python
 - **Latest eval results:** _none yet_
 - **Known issues / decisions log:**
+  - 2026-11-28: golden dataset `golden-v1` is 30 questions (25 answerable, 5 unanswerable) over 4 arXiv papers, ingested as user `eval`. Gold chunk IDs depend on that user, the source URLs and the 1000/150 splitter; changing any of them means a new dataset version. Split is 20 dev / 10 test. Written by Claude from the chunk text and should get a human review pass.
   - 2026-11-28: the RAG chain returns retrieved docs with the report (not only the report, as in §8) so evals score exactly what the model saw. Citation source/page are copied from the retrieved chunk by chunk_id because the model often left page empty; unknown chunk_ids are left for the citation-validity eval to flag.
   - 2026-11-28: `PGVectorStore` over legacy `PGVector` (pending deprecation); filter fields are real columns. IDs are TEXT because the record manager uses sha256 keys. On Windows the app sets the selector event loop policy for async psycopg.
   - 2026-11-28: Docker engine failed because the WSL 2 kernel was missing; fixed with `wsl --update`.
