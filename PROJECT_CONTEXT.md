@@ -429,13 +429,15 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
   - Step 1: repo skeleton (pyproject with uv, docker-compose with pgvector + Redis, `.env.example`, `.gitignore`, README)
   - Step 2: `core/config.py` (pydantic-settings, loads `.env`), `core/llm.py` (`get_llm` tiers + backup fallback), unit tests with fake models
   - Step 3: `core/schemas.py` (Citation, Finding, Report, Route) + validation tests
+  - Step 4: ingestion (PDF + web loaders, 1000/150 splitter, HF embeddings cached in Redis, `PGVectorStore` with `user_id`/`doc_id` columns, SQL record manager). Live check on the Transformer paper: 49 chunks, re-ingest adds 0, user filter isolates users
 - **In progress:** none
-- **Next:** step 4, ingestion (loaders, splitter, cached HF embeddings, pgvector + record manager)
+- **Next:** step 5, RAG chain with citations
 - **Blocked / pending verification:**
   - No live model call yet: needs `.env` with `GOOGLE_API_KEY` + `GROQ_API_KEY`
 - **Infra verified (2026-11-28):** Postgres 17.1 + pgvector 0.8.7 and Redis 7 healthy via docker compose; reachable from Python
 - **Latest eval results:** _none yet_
 - **Known issues / decisions log:**
+  - 2026-11-28: `PGVectorStore` over legacy `PGVector` (pending deprecation); filter fields are real columns. IDs are TEXT because the record manager uses sha256 keys. On Windows the app sets the selector event loop policy for async psycopg.
   - 2026-11-28: Docker engine failed because the WSL 2 kernel was missing; fixed with `wsl --update`.
   - 2026-11-27: free-tier models (Gemini large, Groq small and backup) because no paid API keys. Backup is a different provider than the large model so outages fail over.
   - 2026-11-27: local HuggingFace embeddings (`BAAI/bge-small-en-v1.5`), free and no key needed.
