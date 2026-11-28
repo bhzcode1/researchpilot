@@ -428,8 +428,9 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 - **Done:**
   - Step 1: repo skeleton (pyproject with uv, docker-compose with pgvector + Redis, `.env.example`, `.gitignore`, README)
   - Step 2: `core/config.py` (pydantic-settings, loads `.env`), `core/llm.py` (`get_llm` tiers + backup fallback), unit tests with fake models
+  - Step 3: `core/schemas.py` (Citation, Finding, Report, Route) + validation tests
 - **In progress:** none
-- **Next:** step 3, `core/schemas.py`
+- **Next:** step 4, ingestion (loaders, splitter, cached HF embeddings, pgvector + record manager)
 - **Blocked / pending verification:**
   - No live model call yet: needs `.env` with `GOOGLE_API_KEY` + `GROQ_API_KEY`
 - **Infra verified (2026-11-28):** Postgres 17.1 + pgvector 0.8.7 and Redis 7 healthy via docker compose; reachable from Python
