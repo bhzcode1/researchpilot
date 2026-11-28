@@ -6,7 +6,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --split dev --reps 3
 import argparse
 import json
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from langsmith import Client
@@ -48,10 +48,14 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")
     ap.add_argument("--concurrency", type=int, default=1)
+    ap.add_argument("--summarize", metavar="EXPERIMENT", help="only re-read an existing experiment")
     args = ap.parse_args()
     judge = args.judge or get_settings().judge_model
 
     client = Client()
+    if args.summarize:
+        summarize(client, args.summarize, judge)
+        return
     ensure_dataset(client, args.dataset)
     ingest_corpus()  # idempotent; guarantees gold chunk_ids exist
     # shortcut: blanket retry for free-tier rate limits (Groq 1000 out tok/min); drop on paid tier
@@ -84,29 +88,41 @@ def main() -> None:
         },
     )
 
-    scores, errors = defaultdict(list), 0
-    for row in results:
-        errors += bool(row["run"].error)
-        for r in row["evaluation_results"]["results"]:
-            if r.score is not None:
-                scores[r.key].append(float(r.score))
+    summarize(client, results.experiment_name, judge)
 
+
+def summarize(client: Client, experiment: str, judge: str | None = None) -> dict:
+    """Read an experiment back from LangSmith (works for interrupted runs too) and print metrics.
+
+    Repetitions are averaged per example first, so the CI is over examples, not over reps.
+    """
+    runs = list(client.list_runs(project_name=experiment, is_root=True))
+    ok = {r.id: r.reference_example_id for r in runs if not r.error}
+    per_example = defaultdict(lambda: defaultdict(list))  # key -> example -> scores
+    for f in client.list_feedback(run_ids=list(ok)):
+        if f.score is not None:
+            per_example[f.key][ok[f.run_id]].append(float(f.score))
+
+    reps = Counter(ok.values())
     summary = {
-        "experiment": results.experiment_name,
+        "experiment": experiment,
         "judge": judge,
-        "reps": args.reps,
-        "target_errors": errors,
+        "runs_ok": len(ok),
+        "runs_failed": len(runs) - len(ok),
+        "examples": len(reps),
+        "reps_per_example": dict(Counter(reps.values())),
         "metrics": {},
     }
-    print(f"\n{results.experiment_name}  (reps={args.reps}, judge={judge}, errors={errors})")
-    print(f"{'metric':<18}{'mean':>7}  95% CI          n")
-    for key in sorted(scores):
-        xs = scores[key]
+    print(f"\n{experiment}  runs ok={len(ok)} failed={len(runs) - len(ok)} examples={len(reps)}")
+    print(f"{'metric':<18}{'mean':>7}  95% CI          n_examples")
+    for key in sorted(per_example):
+        xs = [statistics.fmean(v) for v in per_example[key].values()]
         lo, hi = bootstrap_ci(xs)
         summary["metrics"][key] = {"mean": statistics.fmean(xs), "ci95": [lo, hi], "n": len(xs)}
         print(f"{key:<18}{statistics.fmean(xs):>7.3f}  [{lo:.3f}, {hi:.3f}]  {len(xs)}")
     REPORTS.mkdir(exist_ok=True)
-    (REPORTS / f"{results.experiment_name}.json").write_text(json.dumps(summary, indent=2))
+    (REPORTS / f"{experiment}.json").write_text(json.dumps(summary, indent=2))
+    return summary
 
 
 if __name__ == "__main__":

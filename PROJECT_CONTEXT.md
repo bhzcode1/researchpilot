@@ -373,12 +373,12 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 ## 14. Build plan (eval-driven; each week ends with an eval gate)
 
 ### Week 1: Foundations, basic RAG, first dataset  *(MVP)*
-- [ ] Repo, pyproject, `.env.example`, docker-compose (pgvector + Redis)
-- [ ] `core/config.py`, `core/llm.py` with tiers + fallback
-- [ ] PDF + web loaders, recursive splitter, embeddings, pgvector, record manager
-- [ ] LCEL RAG chain with citations; LangSmith tracing on
+- [x] Repo, pyproject, `.env.example`, docker-compose (pgvector + Redis)
+- [x] `core/config.py`, `core/llm.py` with tiers + fallback
+- [x] PDF + web loaders, recursive splitter, embeddings, pgvector, record manager
+- [x] LCEL RAG chain with citations; LangSmith tracing on
 - [x] 30 golden questions (incl. 5 unanswerable) with gold chunk IDs
-- **Gate:** baseline hit@5, groundedness and correctness recorded
+- [x] **Gate:** baseline hit@5, groundedness and correctness recorded (provisional: Groq qwen answers and judges)
 
 ### Week 2: Advanced retrieval + structured output  *(MVP)*
 - [ ] GitHub + YouTube loaders; code-aware splitting
@@ -432,13 +432,29 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
   - Step 4: ingestion (PDF + web loaders, 1000/150 splitter, HF embeddings cached in Redis, `PGVectorStore` with `user_id`/`doc_id` columns, SQL record manager). Live check on the Transformer paper: 49 chunks, re-ingest adds 0, user filter isolates users
   - Step 5: RAG chain (`rag/chain.py`, `rag/retrievers.py`, `core/prompts.py`): vector retriever (k=5, user_id filter required) → chunks tagged with chunk_id/source/page → `Report`. Returns `{question, docs, report}` for evals; citation source/page filled from the cited chunk. LangSmith tracing verified
   - Step 6: golden dataset `evals/datasets/golden.jsonl` (`golden-v1`, 30 questions with gold chunk IDs) + `evals/corpus.py` to ingest the eval corpus; shape test in `tests/unit/test_golden.py`
+  - Step 7: offline evals (`evals/evaluators/`, `evals/offline/run_experiment.py`, `stats.py`): hit@5, recall@5, MRR, citation validity, abstention (code) + correctness and groundedness (openevals judges), LangSmith experiments, bootstrap CIs. Baseline recorded below
 - **In progress:** none
-- **Next:** step 7, baseline evals on `golden-v1`
+- **Next:** week 2 (advanced retrieval: E1 chunking, E2 retriever ablations). Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
-  - Gemini returns 402 (prepaid credits depleted), so every large/judge call falls back to Groq qwen until billing is fixed
+  - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
+  - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day
 - **Infra verified (2026-11-28):** Postgres 17.1 + pgvector 0.8.7 and Redis 7 healthy via docker compose; reachable from Python
-- **Latest eval results:** _none yet_
+- **Latest eval results:** `golden-v1` dev (20 examples), experiment `golden-v1-dev-vector-k5-e1b0efb8`, vector k=5, app and judge both `groq:qwen/qwen3.8-27b`. Stopped at the Groq daily limit: 39/60 runs ok, all 20 examples covered (mostly 2 reps). Means over examples with 95% bootstrap CIs:
+
+  | Metric | Mean | 95% CI | n | Target |
+  |---|---|---|---|---|
+  | hit@5 | 0.82 | 0.65–1.00 | 17 | ≥ 0.85 |
+  | recall@5 | 0.69 | 0.50–0.85 | 17 | |
+  | MRR | 0.57 | 0.38–0.78 | 17 | |
+  | correctness | 0.96 | 0.89–1.00 | 14 | ≥ 0.80 |
+  | groundedness | 0.92 | 0.77–1.00 | 13 | ≥ 0.90 |
+  | citation validity | 1.00 | 1.00–1.00 | 15 | 1.00 |
+  | correct refusal | 1.00 | 1.00–1.00 | 3 | ≥ 0.90 |
+  | false refusal | 0.18 | 0.00–0.35 | 17 | ≤ 0.05 |
+
+  Failures: retrieval misses (BERT corpora, LoRA init, RAG fine-tuned parts) cause most false refusals; the BERT-vs-Transformer heads multi-hop is always refused; LoRA reduction answer judged ungrounded twice. Week 2 retrieval work targets hit@5 and false refusal.
 - **Known issues / decisions log:**
+  - 2026-11-28: baseline is provisional because the app and the judge are the same model (Groq qwen), against §9.4. Re-run with Gemini answering once billing works. CIs are bootstrapped over examples after averaging reps per example. `run_experiment --summarize <experiment>` scores an interrupted run from LangSmith.
   - 2026-11-28: golden dataset `golden-v1` is 30 questions (25 answerable, 5 unanswerable) over 4 arXiv papers, ingested as user `eval`. Gold chunk IDs depend on that user, the source URLs and the 1000/150 splitter; changing any of them means a new dataset version. Split is 20 dev / 10 test. Written by Claude from the chunk text and should get a human review pass.
   - 2026-11-28: the RAG chain returns retrieved docs with the report (not only the report, as in §8) so evals score exactly what the model saw. Citation source/page are copied from the retrieved chunk by chunk_id because the model often left page empty; unknown chunk_ids are left for the citation-validity eval to flag.
   - 2026-11-28: `PGVectorStore` over legacy `PGVector` (pending deprecation); filter fields are real columns. IDs are TEXT because the record manager uses sha256 keys. On Windows the app sets the selector event loop policy for async psycopg.
