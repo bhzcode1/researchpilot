@@ -98,12 +98,20 @@ def get_rerank_retriever(
 
 
 def rrf(doc_lists: list[list[Document]], k: int, c: int = 60) -> list[Document]:
-    """Reciprocal rank fusion keyed by chunk_id; first-seen Document wins."""
+    """Reciprocal rank fusion keyed by chunk_id; first-seen Document wins.
+
+    A chunk_id counts once per list (its best rank): parent-doc children share their parent's
+    id, and summing siblings would favour parents with many weakly relevant children.
+    """
     scores: dict[str, float] = {}
     first: dict[str, Document] = {}
     for docs in doc_lists:
+        seen: set[str] = set()
         for rank, d in enumerate(docs, 1):
             cid = d.metadata["chunk_id"]
+            if cid in seen:
+                continue
+            seen.add(cid)
             scores[cid] = scores.get(cid, 0.0) + 1 / (c + rank)
             first.setdefault(cid, d)
     return [first[cid] for cid in sorted(scores, key=scores.get, reverse=True)[:k]]
@@ -125,21 +133,13 @@ def get_multi_query_retriever(
     rephrase = MULTI_QUERY_PROMPT.partial(n=n) | llm.with_structured_output(Rephrasings)
 
     def run(q: str) -> list[Document]:
-        queries = [q, *rephrase.invoke({"question": q}).queries[:n]]
-        return rrf(hybrid.batch(queries), k)
+        try:
+            extra = rephrase.invoke({"question": q}).queries[:n]
+        except Exception:  # rate limit / bad output: degrade to plain hybrid
+            extra = []
+        return rrf(hybrid.batch([q, *extra]), k)
 
     return RunnableLambda(run)
-
-
-def _best_child_per_parent(docs: list[Document]) -> list[Document]:
-    """Children share the parent's chunk_id; keep each parent's best-ranked child only.
-
-    Summing sibling scores instead would favour parents with many weakly relevant children.
-    """
-    seen: set[str] = set()
-    return [
-        d for d in docs if not (d.metadata["chunk_id"] in seen or seen.add(d.metadata["chunk_id"]))
-    ]
 
 
 def get_parent_doc_retriever(
@@ -164,8 +164,7 @@ def get_parent_doc_retriever(
     ]
 
     def run(q: str) -> list[Document]:
-        lists = [_best_child_per_parent(s.invoke(q)) for s in searchers]
-        return [by_id[d.metadata["chunk_id"]] for d in rrf(lists, k)]
+        return [by_id[d.metadata["chunk_id"]] for d in rrf([s.invoke(q) for s in searchers], k)]
 
     return RunnableLambda(run)
 

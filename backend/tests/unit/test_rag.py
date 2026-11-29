@@ -128,9 +128,23 @@ def test_multi_query_searches_original_plus_rephrasings(monkeypatch):
     assert {d.metadata["chunk_id"] for d in got} == {"q", "r1", "r2", "r3"}
 
 
-def test_best_child_per_parent_keeps_first_child_of_each_parent():
-    kids = [
-        Document(page_content=t, metadata={"chunk_id": p})
-        for t, p in [("a1", "A"), ("b1", "B"), ("a2", "A"), ("c1", "C"), ("b2", "B")]
-    ]
-    assert [d.page_content for d in retrievers._best_child_per_parent(kids)] == ["a1", "b1", "c1"]
+def test_rrf_counts_a_chunk_id_once_per_list():
+    # once per list: B (ranks 2, 1) beats A (ranks 1, 3). Summing A's repeats would flip it.
+    fused = retrievers.rrf([_docs("A", "B", "A", "A", "A"), _docs("B", "C", "A")], k=2)
+    assert [d.metadata["chunk_id"] for d in fused] == ["B", "A"]
+
+
+def test_multi_query_falls_back_to_original_question_when_llm_fails(monkeypatch):
+    seen = []
+    fake_hybrid = RunnableLambda(lambda q: seen.append(q) or _docs(q))
+    monkeypatch.setattr(retrievers, "get_hybrid_retriever", lambda *a, **kw: fake_hybrid)
+
+    def boom(_p):
+        raise RuntimeError("429 rate limit")
+
+    class FailingLLM:
+        def with_structured_output(self, schema):
+            return RunnableLambda(boom)
+
+    got = retrievers.get_multi_query_retriever("u1", llm=FailingLLM()).invoke("q")
+    assert seen == ["q"] and [d.metadata["chunk_id"] for d in got] == ["q"]
