@@ -445,8 +445,17 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
     | hybrid-rerank-bge (bge-reranker-base) | 0.82 [0.65, 1.00] | 0.75 | 0.70 | 17.5s |
 
   - Week 2 step 3: cross-encoder rerank of hybrid top-20 (`hybrid-rerank`, `hybrid-rerank-bge`), table above. Latency is CPU-bound (no GPU, 2 torch threads): rerank alone is 2.6s/query for MiniLM, 19s for bge. Reranking adds MRR but no hit@5, so **`hybrid` is now the default** in `build_rag_chain` and `run_experiment`. Still missed by all: "BERT corpora" (answer is the last ~150 chars of a 1000-char chunk about other things, so even the reranker scores it low: a chunking problem, step 5) and "LoRA A/B init" (gold not in top-20)
-- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc, 5 chunking E1 with chunk-id-free gold matching, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v2 + gate)
-- **Next:** step 4 (multi-query + parent-document, compared against `hybrid`). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
+  - Week 2 step 4: `multi-query` (small LLM writes 3 rephrasings; hybrid top-20 on original + each; RRF) and `parent-doc` (hybrid over 300/50 child chunks in memory, each parent scored by its best child, returns the stored 1000/150 parents so gold IDs stay valid). Retrieval-only, golden-v1 dev, 1 rep:
+
+    | Retriever | hit@5 | recall@5 | MRR | p50 latency |
+    |---|---|---|---|---|
+    | hybrid (default) | **0.88** [0.71, 1.00] | **0.78** | **0.66** | 0.07s |
+    | multi-query | 0.82 [0.65, 1.00] | 0.69 | 0.63 | 0.72s |
+    | parent-doc | 0.65 [0.41, 0.88] | 0.59 | 0.49 | 0.06s |
+
+    Neither beats hybrid; default unchanged. Multi-query is the only variant so far to hit "BERT corpora" but loses others, and it is non-deterministic (needs reps before a verdict). Parent-doc lands on the right paper but neighbouring sections: 300-char children lose the context that identifies the answer passage. "LoRA A/B init" is still missed by every variant
+- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc ✔, 5 chunking E1 with chunk-id-free gold matching, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v2 + gate)
+- **Next:** step 5 (chunking E1 with chunk-id-free gold matching; targets "BERT corpora" and "LoRA A/B init"). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
   - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day

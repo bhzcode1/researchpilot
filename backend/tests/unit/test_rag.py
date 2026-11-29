@@ -103,3 +103,34 @@ def test_rerank_orders_by_cross_encoder_score_and_keeps_k(monkeypatch):
     got = rerank("q", docs, k=2, model="any")
     assert [d.metadata["chunk_id"] for d in got] == ["c3", "c2"]
     assert rerank("q", [], k=2, model="any") == []
+
+
+def _docs(*ids):
+    return [Document(page_content=i, metadata={"chunk_id": i}) for i in ids]
+
+
+def test_rrf_rewards_docs_ranked_high_in_several_lists():
+    fused = retrievers.rrf([_docs("a", "b", "c"), _docs("b", "d"), _docs("b", "a")], k=2)
+    assert [d.metadata["chunk_id"] for d in fused] == ["b", "a"]
+
+
+def test_multi_query_searches_original_plus_rephrasings(monkeypatch):
+    seen = []
+    fake_hybrid = RunnableLambda(lambda q: seen.append(q) or _docs(q))
+    monkeypatch.setattr(retrievers, "get_hybrid_retriever", lambda *a, **kw: fake_hybrid)
+
+    class FakeLLM:
+        def with_structured_output(self, schema):
+            return RunnableLambda(lambda _p: schema(queries=["r1", "r2", "r3", "r4"]))
+
+    got = retrievers.get_multi_query_retriever("u1", k=10, n=3, llm=FakeLLM()).invoke("q")
+    assert sorted(seen) == ["q", "r1", "r2", "r3"]  # extra rephrasings are dropped
+    assert {d.metadata["chunk_id"] for d in got} == {"q", "r1", "r2", "r3"}
+
+
+def test_best_child_per_parent_keeps_first_child_of_each_parent():
+    kids = [
+        Document(page_content=t, metadata={"chunk_id": p})
+        for t, p in [("a1", "A"), ("b1", "B"), ("a2", "A"), ("c1", "C"), ("b2", "B")]
+    ]
+    assert [d.page_content for d in retrievers._best_child_per_parent(kids)] == ["a1", "b1", "c1"]

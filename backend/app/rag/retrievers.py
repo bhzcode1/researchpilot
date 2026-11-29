@@ -9,9 +9,13 @@ from langchain_community.retrievers import BM25Retriever
 from langchain_core.documents import Document
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.runnables import Runnable, RunnableLambda
+from langchain_core.vectorstores import InMemoryVectorStore
+from pydantic import BaseModel, Field
 
 from app.core.config import get_settings
+from app.core.prompts import MULTI_QUERY_PROMPT
 from app.ingest.embed import get_embeddings
+from app.ingest.splitters import split
 from app.rag.store import TABLE, get_vector_store
 
 
@@ -93,6 +97,79 @@ def get_rerank_retriever(
     return RunnableLambda(lambda q: rerank(q, hybrid.invoke(q), k, model))
 
 
+def rrf(doc_lists: list[list[Document]], k: int, c: int = 60) -> list[Document]:
+    """Reciprocal rank fusion keyed by chunk_id; first-seen Document wins."""
+    scores: dict[str, float] = {}
+    first: dict[str, Document] = {}
+    for docs in doc_lists:
+        for rank, d in enumerate(docs, 1):
+            cid = d.metadata["chunk_id"]
+            scores[cid] = scores.get(cid, 0.0) + 1 / (c + rank)
+            first.setdefault(cid, d)
+    return [first[cid] for cid in sorted(scores, key=scores.get, reverse=True)[:k]]
+
+
+class Rephrasings(BaseModel):
+    queries: list[str] = Field(description="alternative search queries for the question")
+
+
+def get_multi_query_retriever(
+    user_id: str, k: int = 5, n: int = 3, fetch_k: int = 20, llm=None
+) -> Runnable:
+    """Small LLM writes n rephrasings; hybrid runs on the original + each; fused by RRF."""
+    hybrid = get_hybrid_retriever(user_id, k=fetch_k, fetch_k=fetch_k)
+    if llm is None:
+        from app.core.llm import get_llm
+
+        llm = get_llm("small")
+    rephrase = MULTI_QUERY_PROMPT.partial(n=n) | llm.with_structured_output(Rephrasings)
+
+    def run(q: str) -> list[Document]:
+        queries = [q, *rephrase.invoke({"question": q}).queries[:n]]
+        return rrf(hybrid.batch(queries), k)
+
+    return RunnableLambda(run)
+
+
+def _best_child_per_parent(docs: list[Document]) -> list[Document]:
+    """Children share the parent's chunk_id; keep each parent's best-ranked child only.
+
+    Summing sibling scores instead would favour parents with many weakly relevant children.
+    """
+    seen: set[str] = set()
+    return [
+        d for d in docs if not (d.metadata["chunk_id"] in seen or seen.add(d.metadata["chunk_id"]))
+    ]
+
+
+def get_parent_doc_retriever(
+    user_id: str, k: int = 5, child_size: int = 300, child_overlap: int = 50, fetch_k: int = 60
+) -> Runnable:
+    """Hybrid search over small child chunks, return their parent chunks (the stored ones).
+
+    shortcut: child index is built in memory per retriever (embeddings come from the Redis cache
+    after the first build); store children in pgvector if this variant ships.
+    """
+    _require(user_id)
+    parents = load_user_chunks(user_id)
+    if not parents:
+        return RunnableLambda(lambda _q: [])
+    by_id = {p.metadata["chunk_id"]: p for p in parents}
+    children = split(parents, chunk_size=child_size, chunk_overlap=child_overlap)
+    vs = InMemoryVectorStore(get_embeddings())
+    vs.add_documents(children)
+    searchers = [
+        vs.as_retriever(search_kwargs={"k": fetch_k}),
+        get_bm25_retriever(user_id, k=fetch_k, docs=children),
+    ]
+
+    def run(q: str) -> list[Document]:
+        lists = [_best_child_per_parent(s.invoke(q)) for s in searchers]
+        return [by_id[d.metadata["chunk_id"]] for d in rrf(lists, k)]
+
+    return RunnableLambda(run)
+
+
 # name -> factory(user_id, k); evals pick a variant by name (E2 ablations)
 RETRIEVERS = {
     "vector": get_retriever,
@@ -100,4 +177,6 @@ RETRIEVERS = {
     "hybrid": get_hybrid_retriever,
     "hybrid-rerank": get_rerank_retriever,
     "hybrid-rerank-bge": partial(get_rerank_retriever, reranker="bge"),
+    "multi-query": get_multi_query_retriever,
+    "parent-doc": get_parent_doc_retriever,
 }

@@ -18,3 +18,15 @@ RAG_PROMPT = ChatPromptTemplate.from_messages(
         ("human", "<sources>\n{context}\n</sources>\n\nQuestion: {question}"),
     ]
 )
+
+MULTI_QUERY_PROMPT = ChatPromptTemplate.from_messages(
+    [
+        (
+            "system",
+            "Rewrite the user's question into {n} different search queries for a keyword + "
+            "semantic search over research papers. Vary wording, use likely technical terms and "
+            "synonyms, and split multi-part questions. Do not answer the question.",
+        ),
+        ("human", "{question}"),
+    ]
+)
