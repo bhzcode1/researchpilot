@@ -50,7 +50,7 @@ def main() -> None:
     ap.add_argument("--split", default="dev", help="dev | test | all")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")
-    ap.add_argument("--retriever", default="vector", choices=sorted(RETRIEVERS))
+    ap.add_argument("--retriever", default="hybrid", choices=sorted(RETRIEVERS))
     ap.add_argument("--k", type=int, default=5)
     ap.add_argument(
         "--retrieval-only", action="store_true", help="score retrieval only; no LLM calls"

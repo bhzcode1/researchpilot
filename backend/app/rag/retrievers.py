@@ -1,6 +1,7 @@
 """Retrievers (E2 variants). Every one is scoped to a single user."""
 
 import re
+from functools import lru_cache, partial
 
 import sqlalchemy as sa
 from langchain_classic.retrievers import EnsembleRetriever
@@ -62,5 +63,41 @@ def get_hybrid_retriever(user_id: str, k: int = 5, fetch_k: int = 20) -> Runnabl
     return fused | RunnableLambda(lambda docs: docs[:k])
 
 
+RERANKERS = {
+    "minilm": "cross-encoder/ms-marco-MiniLM-L6-v2",  # 22M params, fast on CPU
+    "bge": "BAAI/bge-reranker-base",  # 278M params, stronger, slower
+}
+
+
+@lru_cache
+def _cross_encoder(model: str):
+    from sentence_transformers import CrossEncoder  # heavy import; only rerank variants pay it
+
+    return CrossEncoder(model)
+
+
+def rerank(query: str, docs: list[Document], k: int, model: str) -> list[Document]:
+    if not docs:
+        return []
+    scores = _cross_encoder(model).predict([(query, d.page_content) for d in docs])
+    ranked = sorted(zip(scores, range(len(docs)), docs, strict=True), reverse=True)
+    return [d for _, _, d in ranked[:k]]
+
+
+def get_rerank_retriever(
+    user_id: str, k: int = 5, fetch_k: int = 20, reranker: str = "minilm"
+) -> Runnable:
+    """Hybrid top-fetch_k re-scored by a cross-encoder (query and chunk read together), top-k."""
+    hybrid = get_hybrid_retriever(user_id, k=fetch_k, fetch_k=fetch_k)
+    model = RERANKERS[reranker]
+    return RunnableLambda(lambda q: rerank(q, hybrid.invoke(q), k, model))
+
+
 # name -> factory(user_id, k); evals pick a variant by name (E2 ablations)
-RETRIEVERS = {"vector": get_retriever, "bm25": get_bm25_retriever, "hybrid": get_hybrid_retriever}
+RETRIEVERS = {
+    "vector": get_retriever,
+    "bm25": get_bm25_retriever,
+    "hybrid": get_hybrid_retriever,
+    "hybrid-rerank": get_rerank_retriever,
+    "hybrid-rerank-bge": partial(get_rerank_retriever, reranker="bge"),
+}

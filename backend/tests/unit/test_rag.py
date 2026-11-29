@@ -2,9 +2,10 @@ import pytest
 from langchain_core.documents import Document
 from langchain_core.runnables import RunnableLambda
 
+import app.rag.retrievers as retrievers
 from app.core.schemas import Report
 from app.rag.chain import build_rag_chain, format_docs
-from app.rag.retrievers import RETRIEVERS, get_bm25_retriever
+from app.rag.retrievers import RETRIEVERS, get_bm25_retriever, rerank
 
 DOCS = [
     Document(
@@ -90,3 +91,15 @@ def test_bm25_ranks_exact_term_match_first_and_respects_k():
 
 def test_bm25_empty_corpus_returns_nothing():
     assert get_bm25_retriever("u1", docs=[]).invoke("anything") == []
+
+
+def test_rerank_orders_by_cross_encoder_score_and_keeps_k(monkeypatch):
+    class FakeCE:
+        def predict(self, pairs):
+            return [len(text) for _, text in pairs]  # longer chunk = more relevant
+
+    monkeypatch.setattr(retrievers, "_cross_encoder", lambda model: FakeCE())
+    docs = [Document(page_content="x" * n, metadata={"chunk_id": f"c{n}"}) for n in (1, 3, 2)]
+    got = rerank("q", docs, k=2, model="any")
+    assert [d.metadata["chunk_id"] for d in got] == ["c3", "c2"]
+    assert rerank("q", [], k=2, model="any") == []

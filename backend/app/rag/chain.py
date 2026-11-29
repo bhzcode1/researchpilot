@@ -25,9 +25,9 @@ def build_rag_chain(user_id: str, retriever: BaseRetriever | None = None, llm=No
     citation validity and groundedness against exactly what the model saw.
     """
     if retriever is None:
-        from app.rag.retrievers import get_retriever
+        from app.rag.retrievers import get_hybrid_retriever
 
-        retriever = get_retriever(user_id)
+        retriever = get_hybrid_retriever(user_id)  # E2 winner (golden-v1 dev)
     if llm is None:
         from app.core.llm import get_llm
 
