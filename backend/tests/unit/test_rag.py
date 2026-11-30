@@ -29,7 +29,7 @@ class FakeLLM:
 
 def test_chain_returns_docs_and_report_and_shows_chunk_ids_to_model():
     llm = FakeLLM()
-    chain = build_rag_chain("u1", retriever=RunnableLambda(lambda q: DOCS), llm=llm)
+    chain = build_rag_chain("u1", retriever=RunnableLambda(lambda q: DOCS), llm=llm, grade=False)
     out = chain.invoke("What is multi-head attention?")
     assert out["report"] == REPORT and out["docs"] == DOCS
     prompt = llm.prompts[0]
@@ -48,7 +48,7 @@ def test_citation_source_and_page_come_from_retrieved_chunk():
                 {
                     "claim": "c",
                     "citations": [
-                        {"source": "?", "chunk_id": "d1_c14", "quote": "q"},
+                        {"source": "?", "chunk_id": "d1_c14", "quote": "heads in parallel"},
                         {"source": "made-up", "chunk_id": "not_retrieved", "quote": "q"},
                     ],
                 }
@@ -57,10 +57,9 @@ def test_citation_source_and_page_come_from_retrieved_chunk():
     )
     llm = FakeLLM()
     llm.with_structured_output = lambda schema: RunnableLambda(lambda p: cited)
-    out = build_rag_chain("u1", retriever=RunnableLambda(lambda q: DOCS), llm=llm).invoke("q")
-    good, bad = out["report"].findings[0].citations
+    chain = build_rag_chain("u1", retriever=RunnableLambda(lambda q: DOCS), llm=llm, grade=False)
+    (good,) = chain.invoke("q")["report"].findings[0].citations  # unretrieved chunk is dropped
     assert (good.source, good.page) == ("paper.pdf", 5)
-    assert (bad.source, bad.page) == ("made-up", None)  # left for citation-validity eval
 
 
 def test_format_docs_marks_empty_context():
@@ -148,3 +147,74 @@ def test_multi_query_falls_back_to_original_question_when_llm_fails(monkeypatch)
 
     got = retrievers.get_multi_query_retriever("u1", llm=FailingLLM()).invoke("q")
     assert seen == ["q"] and [d.metadata["chunk_id"] for d in got] == ["q"]
+
+
+def _cited_report(*quotes_by_chunk):
+    findings = [
+        {"claim": f"c{i}", "citations": [{"source": "s", "chunk_id": cid, "quote": q}]}
+        for i, (cid, q) in enumerate(quotes_by_chunk)
+    ]
+    return Report.model_validate(
+        {"title": "t", "summary": "s", "answerable": True, "confidence": 0.9, "findings": findings}
+    )
+
+
+class FakeGrader:
+    def __init__(self, keep=None, error=False):
+        self.keep, self.error, self.calls = keep, error, 0
+
+    def with_structured_output(self, schema):
+        def grade(_prompt):
+            self.calls += 1
+            if self.error:
+                raise RuntimeError("429")
+            return schema(chunk_ids=self.keep)
+
+        return RunnableLambda(grade)
+
+
+TWO = [
+    *DOCS,
+    Document(
+        page_content="Dropout is 0.1.", metadata={"chunk_id": "d1_c20", "source": "p", "page": 7}
+    ),
+]
+TWO_DOCS = RunnableLambda(lambda q: TWO)
+
+
+def test_grading_drops_irrelevant_chunks_before_answering():
+    llm = FakeLLM()
+    out = build_rag_chain("u1", TWO_DOCS, llm, FakeGrader(["d1_c14"]), grade=True).invoke("q")
+    assert out["retrieved"] == TWO and out["docs"] == DOCS
+    assert "d1_c20" not in llm.prompts[0]
+
+
+def test_no_relevant_chunk_abstains_without_calling_answer_model():
+    llm = FakeLLM()
+    out = build_rag_chain("u1", TWO_DOCS, llm, FakeGrader([]), grade=True).invoke("q")
+    assert out["report"].answerable is False and out["docs"] == [] and llm.prompts == []
+
+
+def test_grader_failure_keeps_all_chunks():
+    llm = FakeLLM()
+    out = build_rag_chain("u1", TWO_DOCS, llm, FakeGrader(error=True), grade=True).invoke("q")
+    assert out["docs"] == TWO and len(llm.prompts) == 1
+
+
+def test_invented_quote_is_dropped_and_lone_finding_becomes_abstention():
+    from app.rag.grading import drop_unsupported
+
+    mixed = _cited_report(("d1_c14", "runs several attention heads"), ("d1_c14", "uses 96 heads"))
+    kept = drop_unsupported(mixed, DOCS)
+    assert [f.claim for f in kept.findings] == ["c0"] and kept.answerable
+    invented = drop_unsupported(_cited_report(("d1_c14", "trained on 1T tokens of code")), DOCS)
+    assert invented.findings == [] and invented.answerable is False
+
+
+def test_quote_support_tolerates_pdf_formatting_but_not_paraphrase():
+    from app.rag.grading import quote_support
+
+    chunk = "Each pre- training took 4 days to com-\nplete on 16 Cloud TPUs (64 TPU chips total)."
+    assert quote_support("Each pre-training took 4 days to complete", chunk) == 1.0
+    assert quote_support("took 4 days ... 16 Cloud TPUs", chunk) >= 0.5
+    assert quote_support("Training lasted about a week on GPUs", chunk) < 0.5

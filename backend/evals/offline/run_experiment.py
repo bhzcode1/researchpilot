@@ -61,6 +61,8 @@ def main() -> None:
     ap.add_argument(
         "--retrieval-only", action="store_true", help="score retrieval only; no LLM calls"
     )
+    ap.add_argument("--grade", action="store_true", help="relevance-grade chunks first (E4)")
+    ap.add_argument("--no-judge", action="store_true", help="skip LLM judges; code metrics only")
     ap.add_argument("--concurrency", type=int, default=1)
     ap.add_argument("--summarize", metavar="EXPERIMENT", help="only re-read an existing experiment")
     args = ap.parse_args()
@@ -90,7 +92,7 @@ def main() -> None:
         prefix = f"{args.dataset}-{args.split}-{variant}-retrieval"
     else:
         # shortcut: blanket retry for free-tier rate limits (Groq 1000 out tok/min); drop when paid
-        chain = build_rag_chain(user, retriever=retriever).with_retry(
+        chain = build_rag_chain(user, retriever=retriever, grade=args.grade).with_retry(
             stop_after_attempt=8, exponential_jitter_params={"initial": 15, "max": 90}
         )
 
@@ -98,13 +100,15 @@ def main() -> None:
             out = chain.invoke(inputs["question"])
             return {
                 "report": out["report"].model_dump(),
-                "retrieved_ids": [d.metadata["chunk_id"] for d in out["docs"]],
-                "retrieved_texts": [d.page_content for d in out["docs"]],
-                "context": format_docs(out["docs"]),
+                "retrieved_ids": [d.metadata["chunk_id"] for d in out["retrieved"]],
+                "retrieved_texts": [d.page_content for d in out["retrieved"]],
+                "context": format_docs(out["docs"]),  # what the model saw, after grading
             }
 
-        evaluators = [retrieval, citations, abstention, *make_judges(judge)]
-        prefix = f"{args.dataset}-{args.split}-{variant}"
+        if args.no_judge:
+            judge = None
+        evaluators = [retrieval, citations, abstention, *(make_judges(judge) if judge else [])]
+        prefix = f"{args.dataset}-{args.split}-{variant}-{'grade' if args.grade else 'nograde'}"
 
     splits = None if args.split == "all" else [args.split]
     results = client.evaluate(
@@ -120,6 +124,7 @@ def main() -> None:
             "retriever": args.retriever,
             "chunking": args.chunking,
             "retrieval_only": args.retrieval_only,
+            "grade": args.grade and not args.retrieval_only,
             "large_model": None if args.retrieval_only else get_settings().large_model,
             "judge": judge,
         },

@@ -463,8 +463,19 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
     | 500/100 | 675 | 467 | 0.65 [0.41, 0.88] | 0.59 | 0.45 |
 
     1000/150 stays the default. Small chunks lose the context that marks the answer passage (same finding as parent-doc). "BERT corpora" and "LoRA A/B init" are missed under every chunking, even when a 500-char chunk contains the answer almost verbatim, so chunk size is not the cause: likely word-form mismatch the BM25 tokenizer doesn't bridge ("corpora"/"corpus", "initialized"/"initialization"; no stemming). Semantic has 8 tiny (<50 char) chunks from reference lists/page ends. Groundedness for E1 not run (Groq budget); 1000/150 is the week 1 setup, so its generation scores carry over until step 8
-- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc ✔, 5 chunking E1 ✔, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v3 (60+) + gate)
-- **Next:** step 6 (relevance grading, groundedness check, abstention). Cheap follow-up to try: stemming in the BM25 tokenizer for the two shared misses. Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
+  - Week 2 step 6 (grading, groundedness check, abstention; `rag/grading.py`):
+    - **Groundedness check (code, always on):** each citation's quote must share >= 50% of its word 3-grams with the cited chunk (NFKC, hyphens/underscores removed, alphanumerics only), else the citation is dropped; findings left uncited are dropped; an answer that loses every finding becomes an abstention. Calibrated on week 1 outputs: only 63% of quotes were verbatim (PDF hyphenation, ligatures, "..." omissions), but all 78 scored >= 0.5. Citations to chunks the model never saw are now removed in-app, so `citation_validity` is 1.0 by construction
+    - **Relevance grading (opt-in, `grade=True` / `--grade`):** one small-LLM call grades all retrieved chunks; fails open on error; if none are relevant the chain abstains without calling the answer model. Chain output now has `retrieved` (scored by retrieval evals) and `docs` (what the model saw)
+    - **E4** (golden-v2 dev, hybrid, 1 rep, `--no-judge`, Groq qwen answering): grading drops ~2.5 of 5 chunks per question and never dropped a gold chunk, but refusal metrics are identical:
+
+      | Variant | false refusal | correct refusal | p50 latency |
+      |---|---|---|---|
+      | no grading (default) | 0.12 [0.00, 0.29] (2/17) | 1.00 (3/3) | 17s |
+      | grading | 0.12 [0.00, 0.29] (2/17) | 1.00 (3/3) | 28s |
+
+      Grading is off by default (no gain, +1 LLM call, +11s); re-test in step 8 with more unanswerable questions (n=3 is too small). Both false refusals are not grading's fault: "LoRA A/B init" is the known retrieval miss; "BERT-base vs Transformer heads" retrieves the BERT half only and the model refuses rather than answer partially. Week 1 false refusal was 0.18 (vector k=5); 0.12 now comes from hybrid retrieval
+- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc ✔, 5 chunking E1 ✔, 6 grading/groundedness/abstention ✔, 7 GitHub + YouTube loaders, 8 dataset v3 (60+) + gate)
+- **Next:** step 7 (GitHub + YouTube loaders, code-aware splitting). Open items: partial answers for multi-part questions (answer the supported part instead of refusing); stemming in the BM25 tokenizer for the two shared misses. Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
   - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day
