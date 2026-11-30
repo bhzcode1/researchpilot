@@ -21,3 +21,10 @@ def test_gold_chunks_match_answerability_and_corpus():
     for r in ROWS:
         assert bool(r["gold_chunk_ids"]) == r["answerable"] == (r["reference_answer"] is not None)
         assert all(g.split("_c")[0] in doc_ids for g in r["gold_chunk_ids"]), r["id"]
+
+
+def test_gold_evidence_is_short_and_matches_answerability():
+    for r in ROWS:
+        assert bool(r["gold_evidence"]) == r["answerable"], r["id"]
+        # <= 100 chars: fits inside a single chunk even at 500/100 overlap
+        assert all(0 < len(q) <= 100 for q in r["gold_evidence"]), r["id"]

@@ -1,5 +1,5 @@
 from evals.evaluators.generation import abstention, citations, retrieval
-from evals.evaluators.retrieval import hit_at_k, mrr, recall_at_k
+from evals.evaluators.retrieval import evidence_metrics, hit_at_k, mrr, recall_at_k
 from evals.offline.stats import bootstrap_ci
 
 
@@ -33,3 +33,21 @@ def test_citation_validity_and_abstention():
 def test_bootstrap_ci_brackets_mean():
     lo, hi = bootstrap_ci([0.0, 1.0] * 10)
     assert lo < 0.5 < hi and bootstrap_ci([1.0] * 5) == (1.0, 1.0)
+
+
+def test_evidence_metrics_match_quotes_in_any_chunking():
+    texts = [
+        "intro text",
+        "We use the\nBooksCorpus (800M words)",
+        "and English  Wikipedia (2,500M)",
+    ]
+    ev = ["booksCorpus (800M words)", "English Wikipedia (2,500M"]
+    assert evidence_metrics(texts, ev) == {"hit": 1.0, "recall": 1.0, "mrr": 0.5}
+    assert evidence_metrics(texts, ev, k=2) == {"hit": 1.0, "recall": 0.5, "mrr": 0.5}
+    assert evidence_metrics(["nothing"], ev) == {"hit": 0.0, "recall": 0.0, "mrr": 0.0}
+    assert evidence_metrics(texts, []) is None  # unanswerable
+    out = {"retrieved_ids": ["x"], "retrieved_texts": texts}
+    scores = {r["key"]: r["score"] for r in retrieval(out, {"gold_evidence": ev})["results"]}
+    assert scores == {"hit@5": 1.0, "recall@5": 1.0, "mrr": 0.5}
+    scores = {r["key"]: r["score"] for r in retrieval(out, {"gold_evidence": []})["results"]}
+    assert set(scores.values()) == {None}

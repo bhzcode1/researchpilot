@@ -454,8 +454,17 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
     | parent-doc | 0.65 [0.41, 0.82] | 0.59 | 0.48 | 0.08s |
 
     Neither beats hybrid; default unchanged. Multi-query falls back to the plain question if the rephrase LLM call fails. Multi-query is the only variant so far to hit "BERT corpora" but loses others, and it is non-deterministic (needs reps before a verdict). Parent-doc lands on the right paper but neighbouring sections: 300-char children lose the context that identifies the answer passage. "LoRA A/B init" is still missed by every variant
-- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc ✔, 5 chunking E1 with chunk-id-free gold matching, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v2 + gate)
-- **Next:** step 5 (chunking E1 with chunk-id-free gold matching; targets "BERT corpora" and "LoRA A/B init"). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
+  - Week 2 step 5 (E1 chunking): `golden-v2` = golden-v1 + `gold_evidence` (40 short verbatim quotes, <= 100 chars, validated against the gold chunks). Retrieval metrics on v2 count a chunk as a hit if it contains a quote (lowercased, whitespace-collapsed), so any chunking is scored fairly; every quote was checked to sit whole inside one chunk under all three chunkings. `split_by(chunking)` with `500-100` and `semantic` (cut at the top 5% sentence-embedding distances, pieces over 1000 chars re-split recursively). Each chunking is ingested under its own user (`eval`, `eval-500-100`, `eval-semantic`) so v1 gold IDs stay valid. `run_experiment --chunking`, default dataset now `golden-v2`. Hybrid k=5, retrieval-only, dev, 1 rep:
+
+    | Chunking | chunks | median len | hit@5 | recall@5 | MRR |
+    |---|---|---|---|---|---|
+    | 1000/150 (default) | 323 | 956 | **0.88** [0.71, 1.00] | **0.82** | **0.67** |
+    | semantic | 401 | 882 | 0.82 [0.65, 1.00] | 0.74 | 0.62 |
+    | 500/100 | 675 | 467 | 0.65 [0.41, 0.88] | 0.59 | 0.45 |
+
+    1000/150 stays the default. Small chunks lose the context that marks the answer passage (same finding as parent-doc). "BERT corpora" and "LoRA A/B init" are missed under every chunking, even when a 500-char chunk contains the answer almost verbatim, so chunk size is not the cause: likely word-form mismatch the BM25 tokenizer doesn't bridge ("corpora"/"corpus", "initialized"/"initialization"; no stemming). Semantic has 8 tiny (<50 char) chunks from reference lists/page ends. Groundedness for E1 not run (Groq budget); 1000/150 is the week 1 setup, so its generation scores carry over until step 8
+- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc ✔, 5 chunking E1 ✔, 6 grading/groundedness/abstention, 7 GitHub + YouTube loaders, 8 dataset v3 (60+) + gate)
+- **Next:** step 6 (relevance grading, groundedness check, abstention). Cheap follow-up to try: stemming in the BM25 tokenizer for the two shared misses. Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
   - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day

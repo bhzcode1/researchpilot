@@ -51,3 +51,42 @@ def test_same_source_for_two_users_is_stored_separately(stores):
     a = pipeline.ingest("a.pdf", "u1", vs, rm)
     b = pipeline.ingest("a.pdf", "u2", vs, rm)
     assert a["doc_id"] != b["doc_id"] and b["num_added"] == b["chunks"]
+
+
+class TopicEmbedding:
+    """Sentences mentioning 'cat' point one way, everything else the other."""
+
+    def embed_documents(self, texts):
+        return [[1.0, 0.0] if "cat" in t else [0.0, 1.0] for t in texts]
+
+
+def test_semantic_split_cuts_at_topic_change_and_page_break_and_caps_size():
+    from app.ingest.splitters import semantic_split
+
+    pages = [
+        Document(
+            page_content="A cat sat. The cat purred. Rain fell. Rain stopped.", metadata={"page": 0}
+        ),
+        Document(page_content="Rain again. " + "Long rain sentence. " * 80, metadata={"page": 1}),
+    ]
+    out = semantic_split(pages, TopicEmbedding(), percentile=50, max_size=300)
+    assert [d.page_content for d in out[:2]] == [
+        "A cat sat. The cat purred.",
+        "Rain fell. Rain stopped.",
+    ]
+    assert all(d.metadata["page"] == 1 for d in out[2:])  # page break always cuts
+    assert all(len(d.page_content) <= 300 for d in out)
+
+
+def test_split_by_rejects_unknown_chunking():
+    from app.ingest.splitters import split_by
+
+    with pytest.raises(ValueError):
+        split_by(PAGES, "2000-0")
+
+
+def test_ingest_uses_requested_chunking(stores):
+    vs, rm = stores
+    small = pipeline.ingest("doc.pdf", "u1", vs, rm, chunking="500-100")["chunks"]
+    big = pipeline.ingest("doc.pdf", "u2", vs, rm)["chunks"]
+    assert small > big

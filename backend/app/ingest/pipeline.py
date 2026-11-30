@@ -6,7 +6,7 @@ from langchain_core.indexing import RecordManager, index
 from langchain_core.vectorstores import VectorStore
 
 from app.ingest.loaders import load
-from app.ingest.splitters import split
+from app.ingest.splitters import split_by
 
 
 def _hash(text: str) -> str:
@@ -18,6 +18,7 @@ def ingest(
     user_id: str,
     vector_store: VectorStore | None = None,
     record_manager: RecordManager | None = None,
+    chunking: str = "1000-150",
 ) -> dict:
     """Ingest one source for one user. Re-ingesting unchanged content adds nothing.
 
@@ -31,7 +32,7 @@ def ingest(
         record_manager = record_manager or get_record_manager()
 
     doc_id = _hash(f"{user_id}:{source}")  # per user, so two users' copies never collide
-    chunks = split(load(source))
+    chunks = split_by(load(source), chunking)
     for i, c in enumerate(chunks):
         page = c.metadata.get("page")
         c.metadata = {

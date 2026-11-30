@@ -1,6 +1,6 @@
 """Run the RAG chain over a golden dataset in LangSmith and print metrics with 95% bootstrap CIs.
 
-python -m evals.offline.run_experiment --dataset golden-v1 --split dev --reps 3
+python -m evals.offline.run_experiment --dataset golden-v2 --split dev --reps 3
 python -m evals.offline.run_experiment --retriever vector --k 5 --retrieval-only --reps 1  # no LLM
 """
 
@@ -14,9 +14,10 @@ from pathlib import Path
 from langsmith import Client
 
 from app.core.config import get_settings
+from app.ingest.splitters import CHUNKINGS
 from app.rag.chain import build_rag_chain, format_docs
 from app.rag.retrievers import RETRIEVERS
-from evals.corpus import EVAL_USER, ingest_corpus
+from evals.corpus import eval_user, ingest_corpus
 from evals.evaluators.generation import abstention, citations, make_judges, retrieval
 from evals.offline.stats import bootstrap_ci
 
@@ -35,7 +36,11 @@ def ensure_dataset(client: Client, name: str) -> None:
         examples=[
             {
                 "inputs": {"question": r["question"]},
-                "outputs": {k: r[k] for k in ("reference_answer", "gold_chunk_ids", "answerable")},
+                "outputs": {
+                    k: r[k]
+                    for k in ("reference_answer", "gold_chunk_ids", "gold_evidence", "answerable")
+                    if k in r
+                },
                 "metadata": {"golden_id": r["id"], "tags": r["tags"]},
                 "split": r["split"],
             }
@@ -46,12 +51,13 @@ def ensure_dataset(client: Client, name: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="golden-v1")
+    ap.add_argument("--dataset", default="golden-v2")
     ap.add_argument("--split", default="dev", help="dev | test | all")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")
     ap.add_argument("--retriever", default="hybrid", choices=sorted(RETRIEVERS))
     ap.add_argument("--k", type=int, default=5)
+    ap.add_argument("--chunking", default="1000-150", choices=CHUNKINGS)
     ap.add_argument(
         "--retrieval-only", action="store_true", help="score retrieval only; no LLM calls"
     )
@@ -65,22 +71,26 @@ def main() -> None:
         summarize(client, args.summarize, judge)
         return
     ensure_dataset(client, args.dataset)
-    ingest_corpus()  # idempotent; guarantees gold chunk_ids exist
-    retriever = RETRIEVERS[args.retriever](EVAL_USER, k=args.k)
-    variant = f"{args.retriever}-k{args.k}"
+    ingest_corpus(args.chunking)  # idempotent; guarantees the chunks (and v1 gold ids) exist
+    user = eval_user(args.chunking)
+    retriever = RETRIEVERS[args.retriever](user, k=args.k)
+    variant = f"{args.retriever}-k{args.k}-{args.chunking}"
 
     if args.retrieval_only:
         judge = None
 
         def target(inputs: dict) -> dict:
             docs = retriever.invoke(inputs["question"])
-            return {"retrieved_ids": [d.metadata["chunk_id"] for d in docs]}
+            return {
+                "retrieved_ids": [d.metadata["chunk_id"] for d in docs],
+                "retrieved_texts": [d.page_content for d in docs],
+            }
 
         evaluators = [retrieval]
         prefix = f"{args.dataset}-{args.split}-{variant}-retrieval"
     else:
         # shortcut: blanket retry for free-tier rate limits (Groq 1000 out tok/min); drop when paid
-        chain = build_rag_chain(EVAL_USER, retriever=retriever).with_retry(
+        chain = build_rag_chain(user, retriever=retriever).with_retry(
             stop_after_attempt=8, exponential_jitter_params={"initial": 15, "max": 90}
         )
 
@@ -89,6 +99,7 @@ def main() -> None:
             return {
                 "report": out["report"].model_dump(),
                 "retrieved_ids": [d.metadata["chunk_id"] for d in out["docs"]],
+                "retrieved_texts": [d.page_content for d in out["docs"]],
                 "context": format_docs(out["docs"]),
             }
 
@@ -106,7 +117,8 @@ def main() -> None:
         metadata={
             "dataset": args.dataset,
             "split": args.split,
-            "retriever": variant,
+            "retriever": args.retriever,
+            "chunking": args.chunking,
             "retrieval_only": args.retrieval_only,
             "large_model": None if args.retrieval_only else get_settings().large_model,
             "judge": judge,

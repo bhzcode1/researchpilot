@@ -7,7 +7,7 @@ from langchain.chat_models import init_chat_model
 from openevals.llm import create_llm_as_judge
 from openevals.prompts import CORRECTNESS_PROMPT, RAG_GROUNDEDNESS_PROMPT
 
-from evals.evaluators.retrieval import hit_at_k, mrr, recall_at_k
+from evals.evaluators.retrieval import evidence_metrics, hit_at_k, mrr, recall_at_k
 
 
 def answer_text(report: dict) -> str:
@@ -16,6 +16,15 @@ def answer_text(report: dict) -> str:
 
 
 def retrieval(outputs: dict, reference_outputs: dict) -> dict:
+    if "gold_evidence" in reference_outputs:  # golden-v2+: chunking-independent
+        m = evidence_metrics(outputs["retrieved_texts"], reference_outputs["gold_evidence"]) or {}
+        return {
+            "results": [
+                {"key": "hit@5", "score": m.get("hit")},
+                {"key": "recall@5", "score": m.get("recall")},
+                {"key": "mrr", "score": m.get("mrr")},
+            ]
+        }
     got, gold = outputs["retrieved_ids"], reference_outputs["gold_chunk_ids"]
     return {
         "results": [
