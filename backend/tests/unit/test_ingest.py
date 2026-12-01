@@ -90,3 +90,12 @@ def test_ingest_uses_requested_chunking(stores):
     small = pipeline.ingest("doc.pdf", "u1", vs, rm, chunking="500-100")["chunks"]
     big = pipeline.ingest("doc.pdf", "u2", vs, rm)["chunks"]
     assert small > big
+
+
+def test_loader_deep_link_becomes_chunk_source(stores, monkeypatch):
+    vs, rm = stores
+    linked = [Document(page_content="text " * 50, metadata={"link": "https://x/blob/HEAD/a.py"})]
+    monkeypatch.setattr(pipeline, "load", lambda _src: linked)
+    pipeline.ingest("https://github.com/o/r", "u1", vs, rm)
+    (doc,) = vs.similarity_search("text", k=1)
+    assert doc.metadata["source"] == "https://x/blob/HEAD/a.py"

@@ -39,7 +39,7 @@ def ingest(
             "user_id": user_id,
             "doc_id": doc_id,
             "chunk_id": f"{doc_id}_c{i}",
-            "source": source,
+            "source": c.metadata.get("link") or source,  # deep link from the loader, if any
             "page": page + 1 if isinstance(page, int) else None,  # PyPDF pages are 0-based
             "chunk_index": i,
             "content_hash": _hash(c.page_content),

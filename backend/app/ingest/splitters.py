@@ -5,20 +5,37 @@ import re
 import numpy as np
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
-from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langchain_text_splitters import Language, RecursiveCharacterTextSplitter
 
 CHUNKINGS = ("1000-150", "500-100", "semantic")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def split(docs: list[Document], chunk_size: int = 1000, chunk_overlap: int = 150) -> list[Document]:
-    splitter = RecursiveCharacterTextSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap)
-    return splitter.split_documents(docs)
+    """Recursive split; docs with metadata["language"] split on that language's syntax first
+    (classes, functions, headings) so chunks don't start mid-definition."""
+    splitters: dict[str | None, RecursiveCharacterTextSplitter] = {}
+    out = []
+    for d in docs:
+        lang = d.metadata.get("language")
+        if lang not in splitters:
+            splitters[lang] = (
+                RecursiveCharacterTextSplitter.from_language(
+                    Language(lang), chunk_size=chunk_size, chunk_overlap=chunk_overlap
+                )
+                if lang
+                else RecursiveCharacterTextSplitter(
+                    chunk_size=chunk_size, chunk_overlap=chunk_overlap
+                )
+            )
+        out.extend(splitters[lang].split_documents([d]))
+    return out
 
 
 def split_by(docs: list[Document], chunking: str = "1000-150") -> list[Document]:
-    if chunking == "semantic":
-        return semantic_split(docs)
+    if chunking == "semantic":  # sentence embeddings mean nothing for code: split it by syntax
+        code = [d for d in docs if d.metadata.get("language")]
+        return semantic_split([d for d in docs if not d.metadata.get("language")]) + split(code)
     if chunking not in CHUNKINGS:
         raise ValueError(f"unknown chunking {chunking!r}; expected one of {CHUNKINGS}")
     size, overlap = map(int, chunking.split("-"))
