@@ -9,6 +9,9 @@ SOURCES = [
     "https://arxiv.org/pdf/1810.04805.pdf",  # BERT
     "https://arxiv.org/pdf/2005.11401.pdf",  # RAG (Lewis et al.)
     "https://arxiv.org/pdf/2106.09685.pdf",  # LoRA
+    # pinned commit: gold answers must not drift with the repo (golden-v3)
+    "https://github.com/karpathy/micrograd/tree/7bc720e951fe422b8f8814aa5aa1b64121d26b4c",
+    "https://www.youtube.com/watch?v=aircAruvnKk",  # 3Blue1Brown: But what is a neural network?
 ]
 
 

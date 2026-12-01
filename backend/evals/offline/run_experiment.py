@@ -1,6 +1,6 @@
 """Run the RAG chain over a golden dataset in LangSmith and print metrics with 95% bootstrap CIs.
 
-python -m evals.offline.run_experiment --dataset golden-v2 --split dev --reps 3
+python -m evals.offline.run_experiment --dataset golden-v3 --split dev --reps 3
 python -m evals.offline.run_experiment --retriever vector --k 5 --retrieval-only --reps 1  # no LLM
 """
 
@@ -51,7 +51,7 @@ def ensure_dataset(client: Client, name: str) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--dataset", default="golden-v2")
+    ap.add_argument("--dataset", default="golden-v3")
     ap.add_argument("--split", default="dev", help="dev | test | all")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")

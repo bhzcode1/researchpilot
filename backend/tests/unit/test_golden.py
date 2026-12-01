@@ -9,10 +9,10 @@ ROWS = [json.loads(line) for line in GOLDEN.read_text("utf-8").splitlines()]
 
 
 def test_golden_shape():
-    assert len(ROWS) == 30 and len({r["id"] for r in ROWS}) == 30
-    assert sum(not r["answerable"] for r in ROWS) == 5
+    assert len(ROWS) == 62 and len({r["id"] for r in ROWS}) == 62
+    assert sum(not r["answerable"] for r in ROWS) == 10
     assert {r["split"] for r in ROWS} == {"dev", "test"}
-    tags = {"factual", "comparison", "multi_hop", "unanswerable"}
+    tags = {"factual", "comparison", "multi_hop", "unanswerable", "code", "video"}
     assert all(r["tags"] and set(r["tags"]) <= tags for r in ROWS)
 
 

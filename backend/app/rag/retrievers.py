@@ -32,7 +32,9 @@ def get_retriever(user_id: str, k: int = 5) -> BaseRetriever:
 
 
 def tokenize(text: str) -> list[str]:
-    return re.findall(r"\w+", text.lower())
+    # split on "_" too: "warmup_steps" must match "warmup" (+0.03 hit@5 on golden-v3 dev).
+    # Snowball stemming was tried and lost (-0.06 MRR), so words stay unstemmed.
+    return re.findall(r"[^\W_]+", text.lower())
 
 
 def load_user_chunks(user_id: str) -> list[Document]:

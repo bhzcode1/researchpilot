@@ -218,3 +218,13 @@ def test_quote_support_tolerates_pdf_formatting_but_not_paraphrase():
     assert quote_support("Each pre-training took 4 days to complete", chunk) == 1.0
     assert quote_support("took 4 days ... 16 Cloud TPUs", chunk) >= 0.5
     assert quote_support("Training lasted about a week on GPUs", chunk) < 0.5
+
+
+def test_tokenize_splits_snake_case_so_words_match():
+    assert retrievers.tokenize("We used warmup_steps = 4000") == [
+        "we",
+        "used",
+        "warmup",
+        "steps",
+        "4000",
+    ]

@@ -381,11 +381,11 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 - [x] **Gate:** baseline hit@5, groundedness and correctness recorded (provisional: Groq qwen answers and judges)
 
 ### Week 2: Advanced retrieval + structured output  *(MVP)*
-- [ ] GitHub + YouTube loaders; code-aware splitting
-- [ ] Hybrid retrieval, multi-query, parent-document, reranker
-- [ ] `Report` schema, relevance grading, groundedness check, abstention
-- [ ] Dataset to 60+ (synthetic, hand-reviewed)
-- **Gate:** E1 + E2 ablation table with repetitions and CIs
+- [x] GitHub + YouTube loaders; code-aware splitting
+- [x] Hybrid retrieval, multi-query, parent-document, reranker
+- [x] `Report` schema, relevance grading, groundedness check, abstention
+- [ ] Dataset to 60+ (synthetic, hand-reviewed): 62 written and validated in code (`golden-v3`); human review pending
+- **Gate:** E1 + E2 ablation table with repetitions and CIs: retrieval part done (see §15); generation (groundedness) on golden-v3 pending (Groq daily cap)
 
 ### Week 3: Tools, agent, middleware, CI, deploy  *(MVP)*
 - [ ] Tools: search_documents, web_search, calculator, run_python, draft_email
@@ -424,7 +424,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 > Update this section at the end of every work session.
 
 - **Tier:** MVP
-- **Week:** 1
+- **Week:** 2 (retrieval gate done; generation gate and dataset review pending)
 - **Done:**
   - Step 1: repo skeleton (pyproject with uv, docker-compose with pgvector + Redis, `.env.example`, `.gitignore`, README)
   - Step 2: `core/config.py` (pydantic-settings, loads `.env`), `core/llm.py` (`get_llm` tiers + backup fallback), unit tests with fake models
@@ -480,8 +480,31 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
     - Loaders may set `metadata["link"]`; the pipeline stores it as the chunk's `source`, so citations deep-link to the file on GitHub or the timestamp (`&t=<s>s`) in the video. PDFs and web pages don't set it, so existing chunks and gold IDs are unchanged
     - **Code-aware splitting:** docs with `metadata["language"]` split on that language's separators (classes, functions, headings) first. Semantic chunking leaves code to the syntax splitter
     - Live check (load + split only, nothing stored): `pallets/itsdangerous` 28 files (14 Python) -> 136 chunks in 0.9s; 3Blue1Brown `aircAruvnKk` 19 windows -> 19 chunks in 1.3s. No eval questions over code or video yet: step 8 adds them
-- **In progress:** week 2 (8 steps: 1 runner ✔, 2 BM25 + hybrid ✔, 3 reranker ✔, 4 multi-query + parent-doc ✔, 5 chunking E1 ✔, 6 grading/groundedness/abstention ✔, 7 GitHub + YouTube loaders ✔, 8 dataset v3 (60+) + gate)
-- **Next:** step 8 (golden-v3: 60+ examples incl. code and video questions, hand-reviewed; then the E1 + E2 gate with repetitions and CIs). Open items: partial answers for multi-part questions (answer the supported part instead of refusing); stemming in the BM25 tokenizer for the two shared misses. Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
+  - Week 2 step 8 (dataset + gate):
+    - **golden-v3** (62 rows, 41 dev / 21 test, 10 unanswerable): v2's 30 + 8 paper, 9 micrograd code, 8 3Blue1Brown video, 2 code+video, 5 unanswerable (each checked absent from the corpus; several have near-miss distractors, e.g. RAG reports BLEU on MS-MARCO but not WMT). Corpus adds `karpathy/micrograd` pinned at commit 7bc720e and YouTube `aircAruvnKk`. Gold chunk IDs are derived from the evidence quotes; every quote sits whole in one chunk under all three chunkings. Written by Claude from chunk text; **needs a human review pass**. Tags now include `code` / `video`. `golden.jsonl` holds the latest version (v1/v2 are frozen in LangSmith and git history)
+    - **BM25 tokenizer** now splits on `_` (`warmup_steps` matches "warmup"): hybrid hit@5 0.80 -> 0.83 on v3 dev. Snowball stemming was tested (throwaway env, no dep added) and lost: hybrid MRR 0.63 -> 0.57, one new miss
+    - **Gate (retrieval):** golden-v3 dev, 35 answerable, k=5, evidence-quote matching, 95% bootstrap CIs over questions. Deterministic retrievers 1 rep (repeats are identical); multi-query 3 reps. `*` = measured before the tokenizer fix (BM25 part used `\w+`)
+
+      | E2 retriever (1000/150) | hit@5 | recall@5 | MRR | p50 latency |
+      |---|---|---|---|---|
+      | **hybrid** (default) | **0.83** [0.69, 0.94] | **0.77** | 0.63 | 0.08s |
+      | hybrid-rerank (MiniLM)* | 0.77 [0.63, 0.89] | 0.71 | 0.64 | 4.5s |
+      | hybrid-rerank-bge* | 0.80 [0.66, 0.91] | 0.73 | **0.69** | 27.7s (CPU shared with another job) |
+      | multi-query* (3 reps) | 0.79 [0.67, 0.90] | 0.72 | 0.60 | 4.0s |
+      | bm25 | 0.77 [0.63, 0.91] | 0.71 | 0.66 | <0.01s |
+      | vector | 0.74 [0.60, 0.89] | 0.69 | 0.52 | 0.09s |
+      | parent-doc | 0.74 [0.60, 0.89] | 0.69 | 0.59 | 0.05s |
+
+      | E1 chunking (hybrid) | hit@5 | recall@5 | MRR |
+      |---|---|---|---|
+      | **1000/150** (default) | **0.83** [0.69, 0.94] | **0.77** | **0.63** |
+      | semantic | 0.80 [0.66, 0.91] | 0.73 | 0.63 |
+      | 500/100 | 0.60 [0.43, 0.77] | 0.51 | 0.46 |
+
+      Defaults confirmed: hybrid + 1000/150. hit@5 0.83 is just under the 0.85 target; CIs overlap for everything except 500/100 (clearly worse), so n=35 can't separate the top retrievers. By source (hybrid, old tokenizer): video 5/5, code+video 2/2, code 4/6, paper 17/22. Remaining misses are vocabulary gaps: "corpora"/"corpus" (g007), "initialized" vs code `random.uniform`/`Value(0)` (g035), "multiplication" vs `__mul__` (g033), LoRA init (g020), RAG SOTA datasets (g054), LoRA GPT-3 datasets (g056)
+    - **Gate (generation): pending.** Answer + 2 judges on golden-v3 dev is 41 x ~8k = ~330k Groq tokens, over the 200k/day cap; needs 2 days of partial runs or Gemini billing
+- **In progress:** week 2 (8 steps all built; open: golden-v3 human review, generation gate)
+- **Next:** review golden-v3 (32 new rows, g031-g062); run the generation gate (groundedness, correctness, refusal) on golden-v3 dev with hybrid; then week 3. Open items: partial answers for multi-part questions (answer the supported part instead of refusing); query rewriting for code questions (natural language vs identifiers). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
   - Groq free tier: 1000 output tokens/min and 200k tokens/day for qwen. One golden example costs ~8k tokens (answer + 2 judges), so ~25 examples/day; a full 3-rep dev run (60) does not fit in a day
