@@ -389,7 +389,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 
 ### Week 3: Tools, agent, middleware, CI, deploy  *(MVP)*
 - [x] Tools: search_documents, web_search, calculator, run_python, draft_email
-- [ ] Researcher via `create_agent` + middleware stack + one custom middleware
+- [x] Researcher via `create_agent` + middleware stack + one custom middleware
 - [ ] 25-case tool-selection dataset
 - [ ] pytest eval suite + `ci.yml` gate; Streamlit UI; deploy
 - **Gate:** MVP live; CI blocks regressions; tool-selection accuracy reported
@@ -504,7 +504,13 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
       Defaults confirmed: hybrid + 1000/150. hit@5 0.83 is just under the 0.85 target; CIs overlap for everything except 500/100 (clearly worse), so n=35 can't separate the top retrievers. By source (hybrid, old tokenizer): video 5/5, code+video 2/2, code 4/6, paper 17/22. Remaining misses are vocabulary gaps: "corpora"/"corpus" (g007), "initialized" vs code `random.uniform`/`Value(0)` (g035), "multiplication" vs `__mul__` (g033), LoRA init (g020), RAG SOTA datasets (g054), LoRA GPT-3 datasets (g056)
     - **Gate (generation): pending.** Answer + 2 judges on golden-v3 dev is 41 x ~8k = ~330k Groq tokens, over the 200k/day cap; needs 2 days of partial runs or Gemini billing
   - Week 3 step 1 (tools, `app/tools/`, `TOOLS` list): `search_documents` (hybrid retriever; `user_id` comes from the agent's runtime context `UserContext`, not a model argument; returns chunk-tagged text + the Documents as artifact for citation checks), `web_search` (Tavily over plain `httpx`, no new dep; degrades to a message without a key), `calculator` (AST walk, math-module names, exponent cap), `run_python` (child process, `-I`, empty env, temp cwd, 10s timeout, 4k output cap; **not a real sandbox**: needs HITL approval and a container before deploy), `draft_email` (returns a draft, never sends). Unit tests in `tests/unit/test_tools.py`; web_search checked live
-- **In progress:** week 3 (step 1 tools done; next: step 2 researcher agent + middleware). Week 2 open: golden-v3 human review, generation gate
+  - Week 3 step 2 (researcher, `app/agents/`): `build_researcher()` = `create_agent` with `TOOLS`, `RESEARCHER_SYSTEM`, `context_schema=UserContext`, `response_format=ToolStrategy(Report)`, InMemorySaver checkpointer (Postgres in week 4). Middleware in spec order: custom `TokenBudgetMiddleware` (per-user daily total in Redis `tokens:<user>:<UTC date>`, stops before a model call once over `DAILY_TOKEN_BUDGET_PER_USER`), PII email redact, summarization (small model, 8k tokens), HITL on `draft_email` + `run_python`, model call limit (8/run, 20/thread), tool retry; plus `ModelRetryMiddleware` and `ModelFallbackMiddleware(BACKUP_MODEL)`. Findings:
+    - `ToolStrategy`, not provider JSON mode: the agent picks JSON mode from Gemini's profile, then the Groq fallback rejects "json mode cannot be combined with tool calling"
+    - Groq qwen sometimes emits a malformed tool call (400 `tool_use_failed`); `ModelRetryMiddleware` (outside the fallback) fixes it
+    - LangSmith tracing serializes fake chat models and drains their scripted messages; `tests/unit/conftest.py` turns tracing off for unit tests
+    - Live smoke (Gemini 403 -> qwen): "2.5% of 18,340" -> calculator -> Report, 2.7k tokens, 2.2s. Not yet run live: search_documents (Docker was down), HITL resume
+    - Known conflict: PII email redaction on input also redacts the recipient the user gives `draft_email`
+- **In progress:** week 3 (steps 1-2 done; next: step 3, 25-case tool-selection dataset + evaluator). Week 2 open: golden-v3 human review, generation gate
 - **Next:** review golden-v3 (32 new rows, g031-g062); run the generation gate (groundedness, correctness, refusal) on golden-v3 dev with hybrid; then week 3. Open items: partial answers for multi-part questions (answer the supported part instead of refusing); query rewriting for code questions (natural language vs identifiers). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen
