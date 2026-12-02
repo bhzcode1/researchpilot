@@ -41,7 +41,10 @@ def build_researcher(
         # model must accept the same request as the primary
         response_format=ToolStrategy(Report),
         context_schema=UserContext,
-        checkpointer=checkpointer or InMemorySaver(),
+        # the Report lands in checkpointed state; LangGraph will refuse unregistered types
+        checkpointer=(checkpointer or InMemorySaver()).with_allowlist(
+            [("app.core.schemas", "Report")]
+        ),
         middleware=[
             TokenBudgetMiddleware(s.daily_token_budget_per_user, redis_client),
             PIIMiddleware("email", strategy="redact", apply_to_input=True),

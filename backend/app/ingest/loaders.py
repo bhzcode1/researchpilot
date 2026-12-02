@@ -95,7 +95,9 @@ def load_github(owner: str, repo: str, ref: str | None = None) -> list[Document]
                 page_content=text,
                 metadata={
                     "link": f"https://github.com/{owner}/{repo}/blob/{ref}/{path}",
-                    "language": lang.value if lang else None,
+                    "code_language": lang.value
+                    if lang
+                    else None,  # not "language": web pages use it for "en"
                 },
             )
         )

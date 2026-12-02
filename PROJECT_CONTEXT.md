@@ -362,7 +362,7 @@ DAILY_TOKEN_BUDGET_PER_USER=200000
 docker compose up -d postgres redis          # infra
 uv sync  # or: pip install -e ".[dev]"       # deps
 uvicorn app.main:app --reload                 # backend
-streamlit run frontend/app.py                 # MVP UI
+cd backend && uv run --group ui streamlit run ../frontend/streamlit_app.py  # MVP UI
 pytest tests/unit                             # unit tests
 pytest tests/evals -m langsmith               # eval tests
 python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rerank --reps 3
@@ -391,7 +391,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 - [x] Tools: search_documents, web_search, calculator, run_python, draft_email
 - [x] Researcher via `create_agent` + middleware stack + one custom middleware
 - [x] 25-case tool-selection dataset
-- [ ] pytest eval suite + `ci.yml` gate; Streamlit UI; deploy
+- [ ] pytest eval suite + `ci.yml` gate; Streamlit UI; deploy (all but deploy done)
 - **Gate:** MVP live; CI blocks regressions; tool-selection accuracy reported
 
 ### Week 4: Multi-agent LangGraph + memory  *(Core)*
@@ -513,7 +513,15 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
   - Week 3 step 3 (tool selection): `evals/datasets/tools.jsonl` -> LangSmith `tools-v1` (25 cases, 17 dev / 8 test; tags docs 8, web 4, calc 3, python 3, email 2, none 3, multi 2; `match_mode` exact = same tool set, superset = at least these). Evaluator `evals/evaluators/agent.py::tool_selection` (code; set of tools called, the structured-output `Report` call excluded). Runner `python -m evals.offline.run_tools --split dev --reps 1` (reuses `ensure_dataset`/`summarize`; HITL tools are scored at the interrupt without running). `ensure_dataset` now stores every non-bookkeeping field as a reference output (golden rows unchanged)
     - **First run** (`tools-v1-dev-researcher-e1c4efc6`, prompt v0, Gemini 403 -> qwen): **tool_selection 0.857 [0.643, 1.000] on 14/17 dev**; 3 runs died on Groq 429 OTPM (t001, t002, t011; runner had no long retry). p50 30.7s per case. Misses: t021 "Hi! What can you help me with?" -> search_documents; t005 micrograd backprop -> 3x search + run_python
     - Fixes since (not yet measured): runner retries the whole case on a fresh thread (20-90s backoff); prompt v1 says greetings/self/rewording need no tools and run_python never demonstrates code from documents; `ModelRetryMiddleware(on_failure="error")` so a failed model call raises instead of posing as an answer
-- **In progress:** week 3 step 3: re-run tools-v1 dev with prompt v1 (Groq daily cap; ~8k tokens/case), then test split once. Next: step 4 (pytest gate + ci.yml, Streamlit, deploy). Week 2 open: golden-v3 human review, generation gate
+  - Week 3 step 4 (gate, CI, UI):
+    - **Retrieval gate** `tests/evals/test_rag_evals.py` (no LLM, no keys): hybrid on golden-v3 dev answerable rows whose gold docs aren't the YouTube video (YouTube blocks transcript fetches from cloud IPs), corpus ingested under user `eval-ci` so local == CI. Baseline 28 questions: hit@5 0.821, recall@5 0.786, MRR 0.616 (identical on rerun); floors 0.78 / 0.74 / 0.58 (~1 question). `pytest` now defaults to `tests/unit`; `tests/conftest.py` keeps LangSmith off for all tests
+    - **`.github/workflows/ci.yml`**: on push to main + PRs; pgvector + Redis services; ruff check/format -> unit tests -> retrieval gate. LLM evals (generation, tool selection) stay manual: Groq free-tier cap
+    - **Streamlit** `frontend/streamlit_app.py` (not `app.py`: it would shadow the backend `app` package); `uv run --group ui streamlit run ../frontend/streamlit_app.py` from `backend/`. Sidebar: add URL (PDF/web/GitHub/YouTube) or upload PDF (20 MB cap, sanitized name); chat shows the cited Report; approve/reject panel for `draft_email`/`run_python` interrupts. No login: each browser session is its own user. Checked with Streamlit AppTest (render, chat -> Report, email -> approval -> reject)
+    - Checkpointer registers `Report` via `with_allowlist` (LangGraph will refuse unregistered types in checkpoints)
+    - **Deploy target: Hugging Face Docker Space + Neon (Postgres/pgvector) + Upstash (Redis)**, free; HF has 16 GB RAM for the local embedding model. Root `Dockerfile` (HF builds from the repo root, so not `backend/Dockerfile`): python 3.14-slim, uv 0.12.5, uid 1000, `--group ui`, bge-small baked in, `UV_NO_CACHE=1` (the uv cache was 1.7 GB of a 5.4 GB image; now 3.2 GB), Streamlit on 7860. README front matter = Space config; README "Deploy" lists the account steps and Space secrets. Checked locally: container against compose Postgres/Redis ingests a web page and answers with a citation
+    - torch pinned to the CPU index (`[tool.uv.sources]`, torch listed as a direct dep so the source applies): drops 15 `nvidia-*` CUDA packages from the Linux lock (image + CI)
+    - **Bug fixed:** web-page ingest always failed (`'en' is not a valid Language`): the GitHub loader's `metadata["language"]` (code) collided with WebBaseLoader's `language` (`<html lang>`). Key renamed to `code_language`; regression test added. No eval source is a web page, so evals never hit it. Gate unchanged after the rename
+- **In progress:** week 3 step 4: deploy needs the user's accounts (Neon, Upstash, HF Space + secrets), then `git push space main`. Then re-run tools-v1 dev with prompt v1 (Groq cap), test split once. Week 2 open: golden-v3 human review, generation gate
 - **Next:** review golden-v3 (32 new rows, g031-g062); run the generation gate (groundedness, correctness, refusal) on golden-v3 dev with hybrid; then week 3. Open items: partial answers for multi-part questions (answer the supported part instead of refusing); query rewriting for code questions (natural language vs identifiers). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen

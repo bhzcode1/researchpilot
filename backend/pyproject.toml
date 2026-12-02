@@ -23,6 +23,7 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "rank-bm25>=0.2.2",
     "youtube-transcript-api>=1.2.5",
+    "torch>=2.6",  # direct only so [tool.uv.sources] can pin the CPU build
 ]
 
 [dependency-groups]
@@ -30,6 +31,9 @@ dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
     "ruff>=0.8",
+]
+ui = [
+    "streamlit>=1.68.0",
 ]
 
 [build-system]
@@ -47,6 +51,16 @@ target-version = "py311"
 select = ["E", "F", "I", "UP", "B"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests/unit"]  # tests/evals needs Postgres + Redis: run it explicitly
 asyncio_mode = "auto"
 markers = ["langsmith: eval tests that call real models"]
+
+# CPU-only torch (embeddings + rerankers run on CPU): the PyPI Linux wheel pulls ~3 GB of CUDA
+# libraries into the Docker image and every CI run.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true

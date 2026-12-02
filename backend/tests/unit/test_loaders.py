@@ -69,7 +69,7 @@ def test_github_loads_code_and_text_files_and_skips_the_rest(monkeypatch):
         "https://github.com/o/r/blob/main/README.md",
     }
     app = by_link["https://github.com/o/r/blob/main/app.py"]
-    assert app.metadata["language"] == "python"
+    assert app.metadata["code_language"] == "python"
     assert app.page_content == APP_PY.strip()  # indentation kept, unlike PDF/web cleanup
 
 
@@ -108,6 +108,12 @@ def test_youtube_without_transcript_is_a_clear_error(monkeypatch):
 def test_code_is_split_at_definitions_not_mid_function():
     body = "\n".join(f"    x{i} = {i}" for i in range(8))
     src = "\n\n".join(f"def f{n}():\n{body}\n    return x0" for n in range(4))
-    chunks = split([Document(page_content=src, metadata={"language": "python"})], 200, 0)
+    chunks = split([Document(page_content=src, metadata={"code_language": "python"})], 200, 0)
     assert len(chunks) > 1
     assert all(c.page_content.startswith("def ") for c in chunks)
+
+
+def test_web_page_language_metadata_is_not_treated_as_code():
+    # WebBaseLoader sets metadata["language"] = "en" from <html lang>; that used to crash split()
+    doc = Document(page_content="Example text. " * 200, metadata={"language": "en"})
+    assert len(split([doc], 1000, 150)) > 1

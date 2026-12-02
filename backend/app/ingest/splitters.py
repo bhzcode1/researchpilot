@@ -12,12 +12,12 @@ SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 
 
 def split(docs: list[Document], chunk_size: int = 1000, chunk_overlap: int = 150) -> list[Document]:
-    """Recursive split; docs with metadata["language"] split on that language's syntax first
+    """Recursive split; docs with metadata["code_language"] split on that language's syntax first
     (classes, functions, headings) so chunks don't start mid-definition."""
     splitters: dict[str | None, RecursiveCharacterTextSplitter] = {}
     out = []
     for d in docs:
-        lang = d.metadata.get("language")
+        lang = d.metadata.get("code_language")
         if lang not in splitters:
             splitters[lang] = (
                 RecursiveCharacterTextSplitter.from_language(
@@ -34,8 +34,10 @@ def split(docs: list[Document], chunk_size: int = 1000, chunk_overlap: int = 150
 
 def split_by(docs: list[Document], chunking: str = "1000-150") -> list[Document]:
     if chunking == "semantic":  # sentence embeddings mean nothing for code: split it by syntax
-        code = [d for d in docs if d.metadata.get("language")]
-        return semantic_split([d for d in docs if not d.metadata.get("language")]) + split(code)
+        code = [d for d in docs if d.metadata.get("code_language")]
+        return semantic_split([d for d in docs if not d.metadata.get("code_language")]) + split(
+            code
+        )
     if chunking not in CHUNKINGS:
         raise ValueError(f"unknown chunking {chunking!r}; expected one of {CHUNKINGS}")
     size, overlap = map(int, chunking.split("-"))
