@@ -26,6 +26,12 @@ class Report(BaseModel):
     confidence: float = Field(ge=0, le=1)
 
 
+class UserContext(BaseModel):
+    """Agent runtime context. Tools read user_id from here, never from model-written args."""
+
+    user_id: str
+
+
 class Route(BaseModel):
     next: Literal["researcher", "analyst", "writer", "FINISH"]
     reason: str
