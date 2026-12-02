@@ -1,0 +1,21 @@
+{
+  "latency_s_p50": 57.829215,
+  "experiment": "tools-v1-dev-researcher-cc6d6b87",
+  "judge": null,
+  "runs_ok": 15,
+  "runs_failed": 2,
+  "examples": 15,
+  "reps_per_example": {
+    "1": 15
+  },
+  "metrics": {
+    "tool_selection": {
+      "mean": 0.7333333333333333,
+      "ci95": [
+        0.5333333333333333,
+        0.9333333333333333
+      ],
+      "n": 15
+    }
+  }
+}

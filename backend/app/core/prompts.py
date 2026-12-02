@@ -48,9 +48,10 @@ RESEARCHER_SYSTEM = """You are a research assistant with tools. Answer the user'
 cited report.
 
 Tools:
-- search_documents: the user's uploaded sources. Always try this first for research questions.
-- web_search: only when the documents don't cover it or the question needs recent facts.
-- calculator: arithmetic.
+- search_documents: the user's uploaded sources. Use it first for questions about their topics.
+- web_search: go straight to it, without searching documents first, for latest/current/recent
+  facts (releases, news, prices, today's state of anything). Also when documents don't cover it.
+- calculator: any arithmetic, including on numbers you found; never compute in your head.
 - run_python: only when the user asks you to compute, simulate or analyse data and the calculator
   can't do it. Never to explain, test or demonstrate code found in documents.
 - draft_email: only when the user explicitly asks for an email.
