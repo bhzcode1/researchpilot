@@ -390,7 +390,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 ### Week 3: Tools, agent, middleware, CI, deploy  *(MVP)*
 - [x] Tools: search_documents, web_search, calculator, run_python, draft_email
 - [x] Researcher via `create_agent` + middleware stack + one custom middleware
-- [ ] 25-case tool-selection dataset
+- [x] 25-case tool-selection dataset
 - [ ] pytest eval suite + `ci.yml` gate; Streamlit UI; deploy
 - **Gate:** MVP live; CI blocks regressions; tool-selection accuracy reported
 
@@ -510,7 +510,10 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
     - LangSmith tracing serializes fake chat models and drains their scripted messages; `tests/unit/conftest.py` turns tracing off for unit tests
     - Live smoke (Gemini 403 -> qwen): "2.5% of 18,340" -> calculator -> Report, 2.7k tokens, 2.2s. Not yet run live: search_documents (Docker was down), HITL resume
     - Known conflict: PII email redaction on input also redacts the recipient the user gives `draft_email`
-- **In progress:** week 3 (steps 1-2 done; next: step 3, 25-case tool-selection dataset + evaluator). Week 2 open: golden-v3 human review, generation gate
+  - Week 3 step 3 (tool selection): `evals/datasets/tools.jsonl` -> LangSmith `tools-v1` (25 cases, 17 dev / 8 test; tags docs 8, web 4, calc 3, python 3, email 2, none 3, multi 2; `match_mode` exact = same tool set, superset = at least these). Evaluator `evals/evaluators/agent.py::tool_selection` (code; set of tools called, the structured-output `Report` call excluded). Runner `python -m evals.offline.run_tools --split dev --reps 1` (reuses `ensure_dataset`/`summarize`; HITL tools are scored at the interrupt without running). `ensure_dataset` now stores every non-bookkeeping field as a reference output (golden rows unchanged)
+    - **First run** (`tools-v1-dev-researcher-e1c4efc6`, prompt v0, Gemini 403 -> qwen): **tool_selection 0.857 [0.643, 1.000] on 14/17 dev**; 3 runs died on Groq 429 OTPM (t001, t002, t011; runner had no long retry). p50 30.7s per case. Misses: t021 "Hi! What can you help me with?" -> search_documents; t005 micrograd backprop -> 3x search + run_python
+    - Fixes since (not yet measured): runner retries the whole case on a fresh thread (20-90s backoff); prompt v1 says greetings/self/rewording need no tools and run_python never demonstrates code from documents; `ModelRetryMiddleware(on_failure="error")` so a failed model call raises instead of posing as an answer
+- **In progress:** week 3 step 3: re-run tools-v1 dev with prompt v1 (Groq daily cap; ~8k tokens/case), then test split once. Next: step 4 (pytest gate + ci.yml, Streamlit, deploy). Week 2 open: golden-v3 human review, generation gate
 - **Next:** review golden-v3 (32 new rows, g031-g062); run the generation gate (groundedness, correctness, refusal) on golden-v3 dev with hybrid; then week 3. Open items: partial answers for multi-part questions (answer the supported part instead of refusing); query rewriting for code questions (natural language vs identifiers). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
 - **Blocked / pending verification:**
   - Gemini returns 403 (free tier not available for the new key's project; needs billing), so every large/judge call falls back to Groq qwen

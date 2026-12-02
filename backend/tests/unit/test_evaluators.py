@@ -51,3 +51,48 @@ def test_evidence_metrics_match_quotes_in_any_chunking():
     assert scores == {"hit@5": 1.0, "recall@5": 1.0, "mrr": 0.5}
     scores = {r["key"]: r["score"] for r in retrieval(out, {"gold_evidence": []})["results"]}
     assert set(scores.values()) == {None}
+
+
+def test_tool_selection_modes():
+    from evals.evaluators.agent import tool_selection
+
+    def score(called, want, mode):
+        out = tool_selection({"tools_called": called}, {"expected_tools": want, "match_mode": mode})
+        return out["score"]
+
+    assert score(["search_documents", "search_documents"], ["search_documents"], "exact") == 1
+    assert score(["search_documents", "web_search"], ["search_documents"], "exact") == 0
+    assert score(["search_documents", "web_search"], ["search_documents"], "superset") == 1
+    assert score(["web_search"], ["search_documents", "web_search"], "superset") == 0
+    assert score([], [], "exact") == 1 and score(["calculator"], [], "exact") == 0
+
+
+def test_tools_dataset_shape():
+    import json
+    from pathlib import Path
+
+    from app.tools import TOOLS
+
+    path = Path(__file__).parents[2] / "evals/datasets/tools.jsonl"
+    rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    names = {t.name for t in TOOLS}
+    assert len(rows) == 25 and len({r["id"] for r in rows}) == 25
+    assert {r["split"] for r in rows} == {"dev", "test"}
+    for r in rows:
+        assert set(r["expected_tools"]) <= names, r["id"]
+        assert r["match_mode"] in ("exact", "superset") and len(r["tags"]) == 1, r["id"]
+    covered = set().union(*(r["expected_tools"] for r in rows))
+    assert covered == names and any(not r["expected_tools"] for r in rows)
+
+
+def test_tools_called_skips_structured_output_call():
+    from langchain_core.messages import AIMessage, ToolMessage
+
+    from evals.offline.run_tools import tools_called
+
+    msgs = [
+        AIMessage("", tool_calls=[{"name": "calculator", "args": {}, "id": "1"}]),
+        ToolMessage("4", tool_call_id="1"),
+        AIMessage("", tool_calls=[{"name": "Report", "args": {}, "id": "2"}]),
+    ]
+    assert tools_called(msgs) == ["calculator"]

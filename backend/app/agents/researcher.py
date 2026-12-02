@@ -51,7 +51,8 @@ def build_researcher(
             ToolRetryMiddleware(max_retries=2),
             # Groq qwen sometimes emits a malformed tool call (400 tool_use_failed); a retry fixes
             # it. Outside the fallback so each attempt is primary -> backup.
-            ModelRetryMiddleware(max_retries=2),
+            # on_failure="error": a failed call raises instead of posing as the model's answer
+            ModelRetryMiddleware(max_retries=2, on_failure="error"),
             *fallback,
         ],
     )

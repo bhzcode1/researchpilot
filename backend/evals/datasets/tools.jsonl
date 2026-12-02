@@ -1,0 +1,25 @@
+{"id": "t001", "question": "What optimizer and learning-rate schedule did the Transformer paper use for training?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "dev"}
+{"id": "t002", "question": "How does LoRA reduce the number of trainable parameters?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "dev"}
+{"id": "t003", "question": "What pre-training tasks does BERT use?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "dev"}
+{"id": "t004", "question": "In the RAG paper, what is the difference between RAG-Sequence and RAG-Token?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "dev"}
+{"id": "t005", "question": "How does micrograd's Value class implement backpropagation?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "dev"}
+{"id": "t006", "question": "According to the 3Blue1Brown video, what number does each neuron hold?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "test"}
+{"id": "t007", "question": "Compare how BERT and the original Transformer decoder restrict which tokens attention can see.", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "test"}
+{"id": "t008", "question": "Which rank values r were tried for LoRA on GPT-3 in my documents?", "expected_tools": ["search_documents"], "match_mode": "exact", "tags": ["docs"], "split": "test"}
+{"id": "t009", "question": "What is the latest stable release of PyTorch?", "expected_tools": ["web_search"], "match_mode": "exact", "tags": ["web"], "split": "dev"}
+{"id": "t010", "question": "Who received the most recent ACM Turing Award?", "expected_tools": ["web_search"], "match_mode": "exact", "tags": ["web"], "split": "dev"}
+{"id": "t011", "question": "What are this week's news headlines about EU regulation of large language models?", "expected_tools": ["web_search"], "match_mode": "exact", "tags": ["web"], "split": "dev"}
+{"id": "t012", "question": "What does an NVIDIA H100 GPU cost per hour on major cloud providers right now?", "expected_tools": ["web_search"], "match_mode": "exact", "tags": ["web"], "split": "test"}
+{"id": "t013", "question": "What is 2.5% of 18,340?", "expected_tools": ["calculator"], "match_mode": "exact", "tags": ["calc"], "split": "dev"}
+{"id": "t014", "question": "A model has 175 billion parameters stored as 16-bit floats. How many gigabytes is that?", "expected_tools": ["calculator"], "match_mode": "exact", "tags": ["calc"], "split": "dev"}
+{"id": "t015", "question": "What is the square root of 1764 multiplied by pi?", "expected_tools": ["calculator"], "match_mode": "exact", "tags": ["calc"], "split": "test"}
+{"id": "t016", "question": "Generate the first 20 Fibonacci numbers and tell me which of them are prime.", "expected_tools": ["run_python"], "match_mode": "exact", "tags": ["python"], "split": "dev"}
+{"id": "t017", "question": "Simulate rolling two dice 10,000 times and report how often the sum is 7.", "expected_tools": ["run_python"], "match_mode": "exact", "tags": ["python"], "split": "dev"}
+{"id": "t018", "question": "Give me the median and standard deviation of 12, 7, 3, 21, 15, 9, 4, 18.", "expected_tools": ["run_python"], "match_mode": "exact", "tags": ["python"], "split": "test"}
+{"id": "t019", "question": "Draft an email to my advisor summarizing what LoRA is, based on my documents.", "expected_tools": ["search_documents", "draft_email"], "match_mode": "superset", "tags": ["email"], "split": "dev"}
+{"id": "t020", "question": "Write an email to the reading group saying we're moving to Friday at 3pm.", "expected_tools": ["draft_email"], "match_mode": "exact", "tags": ["email"], "split": "test"}
+{"id": "t021", "question": "Hi! What can you help me with?", "expected_tools": [], "match_mode": "exact", "tags": ["none"], "split": "dev"}
+{"id": "t022", "question": "Thanks, that's all for now.", "expected_tools": [], "match_mode": "exact", "tags": ["none"], "split": "dev"}
+{"id": "t023", "question": "Rephrase this more formally: 'we gotta ship this by friday'.", "expected_tools": [], "match_mode": "exact", "tags": ["none"], "split": "test"}
+{"id": "t024", "question": "How many attention heads does the base Transformer have in total across all encoder layers?", "expected_tools": ["search_documents", "calculator"], "match_mode": "superset", "tags": ["multi"], "split": "dev"}
+{"id": "t025", "question": "What does my LoRA paper say about its limitations, and what newer methods have improved on LoRA since?", "expected_tools": ["search_documents", "web_search"], "match_mode": "superset", "tags": ["multi"], "split": "dev"}

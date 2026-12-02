@@ -36,10 +36,9 @@ def ensure_dataset(client: Client, name: str) -> None:
         examples=[
             {
                 "inputs": {"question": r["question"]},
+                # everything except the input and bookkeeping is a reference output
                 "outputs": {
-                    k: r[k]
-                    for k in ("reference_answer", "gold_chunk_ids", "gold_evidence", "answerable")
-                    if k in r
+                    k: v for k, v in r.items() if k not in ("id", "question", "tags", "split")
                 },
                 "metadata": {"golden_id": r["id"], "tags": r["tags"]},
                 "split": r["split"],
