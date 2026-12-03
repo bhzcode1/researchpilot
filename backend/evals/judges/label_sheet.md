@@ -1,6 +1,10 @@
 # Judge calibration label sheet
 
-Read here, label in human_labels.csv (1 = yes, 0 = no). correctness: same facts as the reference, no contradiction. groundedness: every claim is supported by the context.
+Read here, label in human_labels.csv (1 = pass, 0 = fail). Same lines as the rubric judge (evals/judges/prompts.py):
+
+- **human_correctness**: pass if the answer states the key facts of the reference (numbers, names, verdict) and contradicts nothing. Extra correct detail, other wording, length and tone don't matter. Fail if a key fact is missing or wrong, anything contradicts the reference, or only part of a multi-part question is answered.
+- **human_groundedness**: pass if every factual claim is in the context (directly or as a plain paraphrase). Ignore PDF noise (hyphenation, ligatures). Fail if any one claim is missing from the context (true outside knowledge still fails), changes a number/name/direction, or merges passages into something none of them says.
+- **notes**: one line on why, at least for fails. Dev-row notes become the judge's few-shot reasoning.
 
 ## r001 (g005, dev)
 

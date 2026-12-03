@@ -1,8 +1,8 @@
 """Judge calibration: compare LLM-judge scores with human labels (Cohen's kappa).
 
 python -m evals.judges.calibration export   # past answers -> human_labels.csv + label_sheet.md
-python -m evals.judges.calibration score             # judge every row (cached), kappa vs labels
-python -m evals.judges.calibration score --judge <provider:model> --split test
+python -m evals.judges.calibration score   # judge every row (cached), kappa vs labels
+python -m evals.judges.calibration score --prompt base rubric --split test   # E7, paired
 
 Rows are answers the RAG chain already produced in LangSmith experiments, so labelling costs
 no generation tokens. Judge scores are cached per (run, judge, prompt, key) in judge_scores.jsonl.
@@ -10,6 +10,7 @@ no generation tokens. Judge scores are cached per (run, judge, prompt, key) in j
 
 import argparse
 import csv
+import hashlib
 import json
 import random
 import statistics
@@ -19,10 +20,10 @@ from pathlib import Path
 from langchain.chat_models import init_chat_model
 from langsmith import Client
 from openevals.llm import create_llm_as_judge
-from openevals.prompts import CORRECTNESS_PROMPT, RAG_GROUNDEDNESS_PROMPT
 
 from app.core.config import get_settings
 from evals.evaluators.generation import answer_text
+from evals.judges.prompts import PROMPTS
 
 HERE = Path(__file__).parent
 LABELS = HERE / "human_labels.csv"
@@ -35,7 +36,21 @@ EXPERIMENTS = [
     "golden-v2-dev-hybrid-k5-1000-150-nograde-84eb21d3",
     "golden-v2-dev-hybrid-k5-1000-150-grade-896f8d8a",
 ]
-PROMPTS = {"base": {"correctness": CORRECTNESS_PROMPT, "groundedness": RAG_GROUNDEDNESS_PROMPT}}
+LABEL_GUIDE = """\
+Read here, label in human_labels.csv (1 = pass, 0 = fail). Same lines as the rubric judge
+(evals/judges/prompts.py):
+
+- **human_correctness**: pass if the answer states the key facts of the reference (numbers,
+  names, verdict) and contradicts nothing. Extra correct detail, other wording, length and tone
+  don't matter. Fail if a key fact is missing or wrong, anything contradicts the reference, or
+  only part of a multi-part question is answered.
+- **human_groundedness**: pass if every factual claim is in the context (directly or as a plain
+  paraphrase). Ignore PDF noise (hyphenation, ligatures). Fail if any one claim is missing from
+  the context (true outside knowledge still fails), changes a number/name/direction, or merges
+  passages into something none of them says.
+- **notes**: one line on why, at least for fails. Dev-row notes become the judge's few-shot
+  reasoning.
+"""
 COLUMNS = [
     "row_id", "split", "golden_id", "question", "reference_answer", "answer",
     "human_correctness", "human_groundedness", "notes", "run_id", "experiment", "context",
@@ -144,62 +159,108 @@ def agreement(human: list[int], judge: list[int], lengths: list[int], seed: int 
     }
 
 
-def score(judge_model: str, prompt: str, split: str) -> None:
-    rows = list(csv.DictReader(LABELS.open(encoding="utf-8-sig")))
-    rows = [r for r in rows if split == "all" or r["split"] == split]
+def few_shot(rows: list[dict], key: str, per_class: int = 2) -> list[dict]:
+    """Labelled dev rows shown to the judge: per_class passes and fails, annotated + short first."""
+    pool = [r for r in rows if r["split"] == "dev"]
+    shots = []
+    for label in ("1", "0"):
+        same = [r for r in pool if r[f"human_{key}"].strip() == label]
+        shots += sorted(same, key=lambda r: (not r["notes"].strip(), len(r["answer"])))[:per_class]
+    return shots
+
+
+def as_example(r: dict, key: str) -> dict:
+    """openevals FewShotExample. Context is left out of groundedness examples: ~1.5k tokens each."""
+    inputs = r["question"]
+    if key == "correctness":
+        inputs += f"\n<reference_answer>{r['reference_answer']}</reference_answer>"
+    ex = {"inputs": inputs, "outputs": r["answer"], "score": r[f"human_{key}"].strip() == "1"}
+    return ex | ({"reasoning": r["notes"].strip()} if r["notes"].strip() else {})
+
+
+def kappa_diff_ci(human: list[int], a: list[int], b: list[int], seed: int = 0) -> list[float]:
+    """95% paired-bootstrap CI of kappa(a) - kappa(b) over the same rows."""
+    rng, idx, ds = random.Random(seed), range(len(human)), []
+    for _ in range(2000):
+        s = rng.choices(idx, k=len(human))
+        h = [human[i] for i in s]
+        ka, kb = cohen_kappa(h, [a[i] for i in s]), cohen_kappa(h, [b[i] for i in s])
+        if ka is not None and kb is not None:
+            ds.append(ka - kb)
+    ds.sort()
+    return [ds[int(0.025 * len(ds))], ds[int(0.975 * len(ds)) - 1]] if ds else None
+
+
+def score(judge_model: str, prompts: list[str], split: str) -> None:
+    all_rows = list(csv.DictReader(LABELS.open(encoding="utf-8-sig")))
+    rows = [r for r in all_rows if split == "all" or r["split"] == split]
     cache = {}
     if CACHE.exists():
         for line in CACHE.read_text("utf-8").splitlines():
             c = json.loads(line)
             cache[c["run_id"], c["judge"], c["prompt"], c["key"]] = c["score"]
     llm = init_chat_model(judge_model, max_retries=8)  # SDK backoff honours 429 retry-after
-    judges = {k: create_llm_as_judge(prompt=PROMPTS[prompt][k], judge=llm) for k in KEYS}
-    for r in rows:
-        for key in KEYS:
-            ck = (r["run_id"], judge_model, prompt, key)
-            if ck in cache:
-                continue
-            args = {"outputs": r["answer"]}
-            if key == "correctness":
-                args |= {"inputs": r["question"], "reference_outputs": r["reference_answer"]}
-            else:
-                args["context"] = r["context"]
-            cache[ck] = float(judges[key](**args)["score"])
-            with CACHE.open(
-                "a", encoding="utf-8"
-            ) as fh:  # append per call: survives rate-limit deaths
-                fh.write(
-                    json.dumps(
-                        dict(zip(("run_id", "judge", "prompt", "key"), ck, strict=True))
-                        | {"score": cache[ck]}
-                    )
-                    + "\n"
-                )
 
-    report = {"judge": judge_model, "prompt": prompt, "split": split, "metrics": {}}
+    # few-shot rows are left out of every prompt's metrics, so the comparison stays paired
+    shots = {p: {k: few_shot(all_rows, k) if p != "base" else [] for k in KEYS} for p in prompts}
+    shown = {r["run_id"] for by_key in shots.values() for rs in by_key.values() for r in rs}
+    rows = [r for r in rows if r["run_id"] not in shown]
+    tags = {}
+    for p in prompts:
+        # the examples are part of the prompt: new labels -> new tag -> fresh cache entries
+        sig = json.dumps([[as_example(r, k) for r in shots[p][k]] for k in KEYS])
+        tags[p] = p if sig == "[[], []]" else f"{p}-{hashlib.sha256(sig.encode()).hexdigest()[:6]}"
+        judges = {
+            k: create_llm_as_judge(
+                prompt=PROMPTS[p][k],
+                judge=llm,
+                few_shot_examples=[as_example(r, k) for r in shots[p][k]] or None,
+            )
+            for k in KEYS
+        }
+        for r in rows:
+            for key in KEYS:
+                ck = (r["run_id"], judge_model, tags[p], key)
+                if ck in cache:
+                    continue
+                args = {"outputs": r["answer"]}
+                if key == "correctness":
+                    args |= {"inputs": r["question"], "reference_outputs": r["reference_answer"]}
+                else:
+                    args["context"] = r["context"]
+                cache[ck] = float(judges[key](**args)["score"])
+                entry = dict(zip(("run_id", "judge", "prompt", "key"), ck, strict=True))
+                with CACHE.open("a", encoding="utf-8") as fh:  # per call: survives 429 deaths
+                    fh.write(json.dumps(entry | {"score": cache[ck]}) + "\n")
+
+    report = {"judge": judge_model, "prompts": tags, "split": split, "metrics": {}}
     for key in KEYS:
         labelled = [r for r in rows if r[f"human_{key}"].strip() in ("0", "1")]
         if not labelled:
             print(f"{key}: no human labels yet")
             continue
-        m = agreement(
-            [int(r[f"human_{key}"]) for r in labelled],
-            [int(cache[r["run_id"], judge_model, prompt, key]) for r in labelled],
-            [len(r["answer"]) for r in labelled],
-        )
-        report["metrics"][key] = m
-        ci = m["kappa_ci95"] and f"[{m['kappa_ci95'][0]:.2f}, {m['kappa_ci95'][1]:.2f}]"
-        kappa = "n/a" if m["kappa"] is None else f"{m['kappa']:.2f}"
-        print(
-            f"{key}: kappa {kappa} {ci}  agreement {m['agreement']:.2f}  n={m['n']}  "
-            f"lenient {m['judge_lenient']} strict {m['judge_strict']}  "
-            f"pass judge {m['judge_pass_rate']:.2f} human {m['human_pass_rate']:.2f}"
-        )
-    out = (
-        HERE
-        / "reports"
-        / f"{judge_model.replace(':', '_').replace('/', '_')}-{prompt}-{split}.json"
-    )
+        human = [int(r[f"human_{key}"]) for r in labelled]
+        scores = {
+            p: [int(cache[r["run_id"], judge_model, t, key]) for r in labelled]
+            for p, t in tags.items()
+        }
+        for p, js in scores.items():
+            m = agreement(human, js, [len(r["answer"]) for r in labelled])
+            report["metrics"].setdefault(key, {})[tags[p]] = m
+            ci = m["kappa_ci95"] and f"[{m['kappa_ci95'][0]:.2f}, {m['kappa_ci95'][1]:.2f}]"
+            kappa = "n/a" if m["kappa"] is None else f"{m['kappa']:.2f}"
+            print(
+                f"{key:<13}{tags[p]:<14} kappa {kappa} {ci}  agreement {m['agreement']:.2f}  "
+                f"n={m['n']}  lenient {m['judge_lenient']} strict {m['judge_strict']}  "
+                f"pass judge {m['judge_pass_rate']:.2f} human {m['human_pass_rate']:.2f}"
+            )
+        if len(prompts) == 2:
+            a, b = prompts
+            diff = kappa_diff_ci(human, scores[a], scores[b])
+            report["metrics"][key][f"diff {tags[a]} - {tags[b]}"] = diff
+            print(f"{key:<13}paired kappa diff {tags[a]} - {tags[b]}: 95% CI {diff}")
+    name = f"{judge_model.replace(':', '_').replace('/', '_')}-{'-vs-'.join(tags.values())}"
+    out = HERE / "reports" / f"{name}-{split}.json"
     out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(report, indent=2))
 
@@ -211,7 +272,7 @@ def main() -> None:
     ex.add_argument("--experiments", nargs="+", default=EXPERIMENTS)
     sc = sub.add_parser("score")
     sc.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")
-    sc.add_argument("--prompt", default="base", choices=sorted(PROMPTS))
+    sc.add_argument("--prompt", nargs="+", default=["base"], choices=sorted(PROMPTS))
     sc.add_argument("--split", default="all", help="dev | test | all")
     args = ap.parse_args()
     if args.cmd == "export":
