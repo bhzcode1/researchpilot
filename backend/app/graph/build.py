@@ -35,13 +35,12 @@ def build_graph(
     router=None,
     *,
     checkpointer=None,
+    store=None,
     settings: Settings | None = None,
     redis_client=None,
 ):
     """model: chat model for the three agents (tests pass a fake); router: messages -> Route.
-
-    shortcut: InMemorySaver loses threads (and pending approvals) on restart; step 3 moves to
-    the Postgres checkpointer.
+    checkpointer/store: in-memory by default (tests); the app passes graph.memory's Postgres ones.
     """
     s = settings or get_settings()
     kw = {"settings": s, "redis_client": redis_client}
@@ -63,5 +62,6 @@ def build_graph(
     return g.compile(
         checkpointer=(checkpointer or InMemorySaver()).with_allowlist(
             [("app.core.schemas", "Report")]
-        )
+        ),
+        store=store,
     )

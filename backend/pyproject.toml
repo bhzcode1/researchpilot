@@ -24,6 +24,7 @@ dependencies = [
     "rank-bm25>=0.2.2",
     "youtube-transcript-api>=1.2.5",
     "torch>=2.6",  # direct only so [tool.uv.sources] can pin the CPU build
+    "langgraph-checkpoint-postgres>=3.2.1",
 ]
 
 [dependency-groups]

@@ -18,6 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.core.schemas import Report, UserContext  # noqa: E402
 from app.graph.build import build_graph, new_turn  # noqa: E402
+from app.graph.memory import get_checkpointer, get_prefs, get_store, set_prefs  # noqa: E402
 from app.ingest.pipeline import ingest  # noqa: E402
 
 MAX_PDF_MB = 20
@@ -27,8 +28,14 @@ st.set_page_config(page_title="ResearchPilot", page_icon="🔎")
 
 
 @st.cache_resource
+def store():
+    return get_store()
+
+
+@st.cache_resource
 def agent():
-    return build_graph()  # one graph + checkpointer shared by all sessions; threads separate
+    # one graph shared by all sessions; threads and pending approvals live in Postgres
+    return build_graph(checkpointer=get_checkpointer(), store=store())
 
 
 s = st.session_state
@@ -70,6 +77,16 @@ with st.sidebar:
             add_source(str(path), name)
     for src in s.sources:
         st.caption(f"• {src}")
+    st.header("Report style")
+    style = st.text_area(
+        "Remembered across conversations",
+        get_prefs(store(), s.user_id),
+        placeholder="e.g. short, bullet points, explain jargon",
+        max_chars=500,
+    )
+    if st.button("Save style"):
+        set_prefs(store(), s.user_id, style)
+        st.caption("Saved")
     if st.button("New conversation"):
         s.thread_id, s.history, s.pending = str(uuid4()), [], None
         st.rerun()

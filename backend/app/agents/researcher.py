@@ -26,8 +26,8 @@ def build_researcher(
     """model: a chat model (tests pass a fake); default LARGE_MODEL with BACKUP_MODEL fallback.
     subgraph=True: no checkpointer of its own, so it uses the parent graph's (interrupts reach it).
 
-    shortcut: InMemorySaver loses threads (and pending approvals) on restart; week 4 moves to
-    the Postgres checkpointer.
+    Standalone (eval runners) it keeps InMemorySaver; in the app it runs inside the graph, on
+    graph.memory's Postgres checkpointer.
     """
     s = settings or get_settings()
     if not subgraph:

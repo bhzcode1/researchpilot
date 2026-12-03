@@ -11,6 +11,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.runtime import Runtime
 
 from app.core.schemas import UserContext
+from app.graph.memory import get_prefs
 from app.graph.state import ResearchState
 from app.rag.grading import drop_unsupported
 
@@ -54,6 +55,8 @@ def make_writer_node(agent):
             f"Question: {state['question']}\n\n<findings>\n{json.dumps(findings, indent=1)}\n"
             f"</findings>\n\n<analysis>\n{state.get('analysis') or 'none'}\n</analysis>"
         )
+        if runtime.store and (prefs := get_prefs(runtime.store, runtime.context.user_id)):
+            prompt += f"\n\n<preferences>\n{prefs}\n</preferences>"
         out = agent.invoke({"messages": [HumanMessage(prompt)]}, context=runtime.context)
         report = out.get("structured_response")
         if report is None:

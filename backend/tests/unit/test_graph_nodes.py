@@ -2,6 +2,7 @@ from langchain_core.documents import Document
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
+from langgraph.store.memory import InMemoryStore
 from test_researcher import CTX, REPORT, SETTINGS, FakeModel, FakeRedis, call
 
 import app.tools.doc_search as doc_search
@@ -9,20 +10,21 @@ from app.agents.analyst import build_analyst
 from app.agents.middleware import BUDGET_REACHED, TokenBudgetMiddleware
 from app.agents.researcher import build_researcher
 from app.agents.writer import build_writer
-from app.core.schemas import UserContext
+from app.core.schemas import Report, UserContext
+from app.graph.memory import set_prefs
 from app.graph.nodes import make_analyst_node, make_researcher_node, make_writer_node
 from app.graph.state import ResearchState
 
 QUESTION = "What does LoRA freeze?"
 
 
-def run(node, **state):
+def run(node, store=None, **state):
     """Run one node in a one-node graph, so runtime context is injected the real way."""
     g = StateGraph(ResearchState, context_schema=UserContext)
     g.add_node("n", node)
     g.add_edge(START, "n")
     g.add_edge("n", END)
-    return g.compile().invoke({"question": QUESTION, **state}, context=CTX)
+    return g.compile(store=store).invoke({"question": QUESTION, **state}, context=CTX)
 
 
 def fake(*msgs, redis=None):
@@ -86,3 +88,20 @@ def test_writer_node_drops_citations_the_researcher_never_made():
     assert [f["claim"] for f in out["report"]["findings"]] == ["Weights are frozen."]
     assert out["report"]["comparison_table_markdown"] == "| a |"
     assert out["messages"][-1].name == "writer"
+
+
+def test_writer_gets_the_users_saved_preferences():
+    prompts = []
+
+    def stub(inp, **kw):
+        prompts.append(inp["messages"][0].content)
+        return {"structured_response": Report.model_validate({**REPORT, "findings": []})}
+
+    store = InMemoryStore()
+    set_prefs(store, "u1", "  short, bullet points ")
+    set_prefs(store, "u2", "very long")
+    run(make_writer_node(RunnableLambda(stub)), store=store)
+    assert "<preferences>\nshort, bullet points\n</preferences>" in prompts[0]
+    assert "very long" not in prompts[0]  # another user's preferences never leak in
+    run(make_writer_node(RunnableLambda(stub)))  # no store: no preferences block
+    assert "<preferences>" not in prompts[1]
