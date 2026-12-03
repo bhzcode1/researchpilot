@@ -16,6 +16,7 @@ from langgraph.types import Command
 # Streamlit Community Cloud runs from the repo root without installing backend/: put it on the path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+from app.api.feedback import submit_feedback  # noqa: E402
 from app.core.schemas import Report, UserContext  # noqa: E402
 from app.graph.build import build_graph, new_turn  # noqa: E402
 from app.graph.memory import get_checkpointer, get_prefs, get_store, set_prefs  # noqa: E402
@@ -43,7 +44,8 @@ s = st.session_state
 # and gone after a reload; the token budget is per session too). Add auth before a real launch.
 s.setdefault("user_id", f"web-{uuid4().hex[:12]}")
 s.setdefault("thread_id", str(uuid4()))
-s.setdefault("history", [])  # (role, payload) pairs for display
+s.setdefault("history", [])  # (role, payload, run_id) for display; run_id is rateable
+s.setdefault("rated", set())  # run_ids that already got feedback
 s.setdefault("sources", [])
 s.setdefault("pending", None)  # action requests waiting for approval
 ctx = UserContext(user_id=s.user_id)
@@ -104,35 +106,57 @@ def show_report(r: Report) -> None:
     st.caption(f"confidence {r.confidence:.0%}" + ("" if r.answerable else " · not answerable"))
 
 
-def show(role: str, payload) -> None:
+def ask_feedback(run_id) -> None:
+    """Thumbs + optional comment, sent to LangSmith on the run that produced this answer."""
+    if run_id in s.rated:
+        st.caption("Thanks for the feedback")
+        return
+    rating = st.feedback("thumbs", key=f"fb-{run_id}")  # 0 = down, 1 = up
+    if rating is None:
+        return
+    comment = st.text_input("What was right or wrong? (optional)", key=f"fbc-{run_id}")
+    if st.button("Send feedback", key=f"fbs-{run_id}"):
+        try:
+            submit_feedback(run_id, rating, comment)
+        except Exception as e:  # LangSmith down or no key: keep the answer usable
+            st.warning(f"Feedback not saved: {e}")
+            return
+        s.rated.add(run_id)
+        st.rerun()
+
+
+def show(role: str, payload, run_id=None) -> None:
     with st.chat_message(role):
         if isinstance(payload, Report):  # a statement: Streamlit renders bare expressions
             show_report(payload)
         else:
             st.markdown(payload)
+        if run_id:
+            ask_feedback(run_id)
 
 
-def handle(out: dict) -> None:
+def handle(out: dict, run_id) -> None:
     """Store the graph's report, or the tool calls a specialist wants approved."""
     if "__interrupt__" in out:
         s.pending = out["__interrupt__"][0].value["action_requests"]
     elif out.get("report"):
-        s.history.append(("assistant", Report.model_validate(out["report"])))
+        s.history.append(("assistant", Report.model_validate(out["report"]), run_id))
     else:  # budget reached, loop guard, no report
-        s.history.append(("assistant", out["messages"][-1].content))
+        s.history.append(("assistant", out["messages"][-1].content, run_id))
 
 
 def run(payload) -> None:
+    run_id = uuid4()  # the LangSmith trace id of this invoke, so feedback lands on it
     with st.spinner("Researching…"):
         try:
-            handle(agent().invoke(payload, cfg, context=ctx))
+            handle(agent().invoke(payload, cfg | {"run_id": run_id}, context=ctx), run_id)
         except Exception as e:  # provider down / rate limited after retries
-            s.history.append(("assistant", f"Something went wrong: {e}"))
+            s.history.append(("assistant", f"Something went wrong: {e}", None))
 
 
 st.title("🔎 ResearchPilot")
-for role, payload in s.history:
-    show(role, payload)
+for msg in s.history:
+    show(*msg)
 
 if s.pending:
     with st.chat_message("assistant"):
@@ -152,6 +176,6 @@ if s.pending:
         run(Command(resume={"decisions": [{"type": decision} for _ in reqs]}))
         st.rerun()
 elif q := st.chat_input("Ask about your sources…"):
-    s.history.append(("user", q))
+    s.history.append(("user", q, None))
     run(new_turn(q))
     st.rerun()
