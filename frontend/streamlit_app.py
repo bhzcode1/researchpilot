@@ -16,8 +16,8 @@ from langgraph.types import Command
 # Streamlit Community Cloud runs from the repo root without installing backend/: put it on the path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
-from app.agents.researcher import build_researcher  # noqa: E402
 from app.core.schemas import Report, UserContext  # noqa: E402
+from app.graph.build import build_graph, new_turn  # noqa: E402
 from app.ingest.pipeline import ingest  # noqa: E402
 
 MAX_PDF_MB = 20
@@ -28,7 +28,7 @@ st.set_page_config(page_title="ResearchPilot", page_icon="🔎")
 
 @st.cache_resource
 def agent():
-    return build_researcher()  # one agent + checkpointer shared by all sessions; threads separate
+    return build_graph()  # one graph + checkpointer shared by all sessions; threads separate
 
 
 s = st.session_state
@@ -96,12 +96,12 @@ def show(role: str, payload) -> None:
 
 
 def handle(out: dict) -> None:
-    """Store the agent's answer, or the tool calls it wants approved."""
+    """Store the graph's report, or the tool calls a specialist wants approved."""
     if "__interrupt__" in out:
         s.pending = out["__interrupt__"][0].value["action_requests"]
-    elif out.get("structured_response"):
-        s.history.append(("assistant", out["structured_response"]))
-    else:  # budget reached, call limit, plain reply
+    elif out.get("report"):
+        s.history.append(("assistant", Report.model_validate(out["report"])))
+    else:  # budget reached, loop guard, no report
         s.history.append(("assistant", out["messages"][-1].content))
 
 
@@ -136,5 +136,5 @@ if s.pending:
         st.rerun()
 elif q := st.chat_input("Ask about your sources…"):
     s.history.append(("user", q))
-    run({"messages": [("user", q)]})
+    run(new_turn(q))
     st.rerun()
