@@ -5,6 +5,7 @@ cd backend && uv run --group ui streamlit run ../frontend/streamlit_app.py
 """
 
 import re
+import sys
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -12,9 +13,12 @@ from uuid import uuid4
 import streamlit as st
 from langgraph.types import Command
 
-from app.agents.researcher import build_researcher
-from app.core.schemas import Report, UserContext
-from app.ingest.pipeline import ingest
+# Streamlit Community Cloud runs from the repo root without installing backend/: put it on the path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+
+from app.agents.researcher import build_researcher  # noqa: E402
+from app.core.schemas import Report, UserContext  # noqa: E402
+from app.ingest.pipeline import ingest  # noqa: E402
 
 MAX_PDF_MB = 20
 UPLOADS = Path(tempfile.gettempdir()) / "researchpilot-uploads"

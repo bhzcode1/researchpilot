@@ -31,26 +31,38 @@ uv run pytest                     # run tests
 cd backend && uv run --group ui streamlit run ../frontend/streamlit_app.py
 ```
 
-## Deploy (Hugging Face Space + Neon + Upstash)
+## Deploy (Streamlit Community Cloud + Neon + Upstash)
 
-The root `Dockerfile` builds the Streamlit UI and backend into one image; Postgres and Redis are
-external.
+Free hosting. Postgres and Redis are external.
 
 1. **Neon**: create a project and copy its connection string. Use it as
    `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require`. The app creates the pgvector
    extension and tables on first use.
 2. **Upstash**: create a Redis database and copy its `rediss://...` URL.
-3. **Hugging Face**: create a Space with SDK "Docker" (blank template); keep it **private** until
-   there is a login (anyone with the URL can spend your API quota). In Settings, add:
-   - Secrets: `GROQ_API_KEY`, `GOOGLE_API_KEY`, `TAVILY_API_KEY`, `LANGSMITH_API_KEY`,
-     `DATABASE_URL`, `REDIS_URL`
-   - Variables: `LARGE_MODEL`, `SMALL_MODEL`, `BACKUP_MODEL` (same values as `.env`),
-     `LANGSMITH_TRACING=true`, `LANGSMITH_PROJECT=researchpilot-prod`
-4. Push this repo to the Space (the first push replaces the Space's placeholder commit):
+3. **Streamlit Community Cloud** (share.streamlit.io, sign in with GitHub): Create app, choose
+   this repo, branch `main`, main file `frontend/streamlit_app.py`. In Advanced settings pick
+   Python 3.13 and paste the secrets as TOML (top-level keys become environment variables):
 
-   ```bash
-   git remote add space https://huggingface.co/spaces/<hf-user>/researchpilot
-   git push --force space main
+   ```toml
+   GROQ_API_KEY = "..."
+   GOOGLE_API_KEY = "..."
+   TAVILY_API_KEY = "..."
+   LANGSMITH_API_KEY = "..."
+   DATABASE_URL = "postgresql+psycopg://...?sslmode=require"
+   REDIS_URL = "rediss://..."
+   LARGE_MODEL = "..."        # same values as .env
+   SMALL_MODEL = "..."
+   BACKUP_MODEL = "..."
+   LANGSMITH_TRACING = "true"
+   LANGSMITH_PROJECT = "researchpilot-prod"
    ```
 
-   Later deploys: `git push space main`. The Space rebuilds on every push.
+   Keep the app **private** until there is a login (anyone with the URL can spend your API
+   quota). It redeploys on every push to `main`.
+
+Dependencies come from `frontend/requirements.txt`, exported from `backend/uv.lock` with CPU-only
+torch pinned by wheel URL. After changing dependencies, re-export it (`uv export --no-dev --group ui
+--no-hashes --no-emit-project`) and swap the `torch==...+cpu` line for the wheel-URL lines.
+
+The root `Dockerfile` (port 7860) runs the same app on any Docker host, e.g. a Hugging Face Docker
+Space (needs HF PRO).
