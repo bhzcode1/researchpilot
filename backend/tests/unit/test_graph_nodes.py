@@ -1,0 +1,88 @@
+from langchain_core.documents import Document
+from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableLambda
+from langgraph.graph import END, START, StateGraph
+from test_researcher import CTX, REPORT, SETTINGS, FakeModel, FakeRedis, call
+
+import app.tools.doc_search as doc_search
+from app.agents.analyst import build_analyst
+from app.agents.middleware import BUDGET_REACHED, TokenBudgetMiddleware
+from app.agents.researcher import build_researcher
+from app.agents.writer import build_writer
+from app.core.schemas import UserContext
+from app.graph.nodes import make_analyst_node, make_researcher_node, make_writer_node
+from app.graph.state import ResearchState
+
+QUESTION = "What does LoRA freeze?"
+
+
+def run(node, **state):
+    """Run one node in a one-node graph, so runtime context is injected the real way."""
+    g = StateGraph(ResearchState, context_schema=UserContext)
+    g.add_node("n", node)
+    g.add_edge(START, "n")
+    g.add_edge("n", END)
+    return g.compile().invoke({"question": QUESTION, **state}, context=CTX)
+
+
+def fake(*msgs, redis=None):
+    return {
+        "model": FakeModel(messages=iter(msgs)),
+        "settings": SETTINGS,
+        "redis_client": FakeRedis() if redis is None else redis,
+    }
+
+
+def test_researcher_node_writes_findings(monkeypatch):
+    seen = []
+    doc = Document("LoRA freezes weights.", metadata={"chunk_id": "d1_c3", "source": "lora.pdf"})
+    monkeypatch.setattr(
+        doc_search,
+        "get_hybrid_retriever",
+        lambda uid: seen.append(uid) or RunnableLambda(lambda q: [doc]),
+    )
+    agent = build_researcher(
+        **fake(call("search_documents", {"query": "lora"}, 1), call("Report", REPORT, 2)),
+        subgraph=True,
+    )
+    out = run(make_researcher_node(agent))
+    assert seen == ["u1"]  # graph context reached the tool
+    (finding,) = out["findings"]
+    assert finding["claim"] == "Weights are frozen."
+    assert finding["citations"][0]["chunk_id"] == "d1_c3"
+    assert [m.name for m in out["messages"]] == ["researcher"]  # agent internals stay inside
+
+
+def test_researcher_node_over_budget_gives_no_findings():
+    redis = FakeRedis({TokenBudgetMiddleware.key("u1"): 100})
+    agent = build_researcher(**fake(redis=redis), subgraph=True)  # a model call would raise
+    out = run(make_researcher_node(agent))
+    assert out["findings"] == []
+    assert out["messages"][-1].content == BUDGET_REACHED
+
+
+def test_analyst_node_uses_calculator_and_writes_analysis():
+    table = "| model | params |\n|---|---|\n| A | 0.5% |"
+    agent = build_analyst(
+        **fake(call("calculator", {"expression": "1/200*100"}, 1), AIMessage(table))
+    )
+    out = run(make_analyst_node(agent), findings=REPORT["findings"])
+    assert out["analysis"] == table
+    assert [m.name for m in out["messages"]] == ["analyst"]
+
+
+def test_writer_node_drops_citations_the_researcher_never_made():
+    invented = {"source": "x.pdf", "chunk_id": "zz_c9", "quote": "made up words here"}
+    report = {
+        **REPORT,
+        "comparison_table_markdown": "| a |",
+        "findings": [
+            REPORT["findings"][0],
+            {"claim": "Invented.", "citations": [invented]},
+        ],
+    }
+    agent = build_writer(**fake(call("Report", report, 1)))
+    out = run(make_writer_node(agent), findings=REPORT["findings"], analysis="| a |")
+    assert [f["claim"] for f in out["report"]["findings"]] == ["Weights are frozen."]
+    assert out["report"]["comparison_table_markdown"] == "| a |"
+    assert out["messages"][-1].name == "writer"

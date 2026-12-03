@@ -2,13 +2,42 @@
 
 from datetime import UTC, datetime
 
-from langchain.agents.middleware import AgentMiddleware, AgentState, hook_config
+from langchain.agents.middleware import (
+    AgentMiddleware,
+    AgentState,
+    HumanInTheLoopMiddleware,
+    ModelCallLimitMiddleware,
+    ModelFallbackMiddleware,
+    ModelRetryMiddleware,
+    ToolRetryMiddleware,
+    hook_config,
+)
 from langchain_core.messages import AIMessage
 from langgraph.runtime import Runtime
 
 from app.core.schemas import UserContext
 
 BUDGET_REACHED = "You have used today's token budget. Please try again tomorrow."
+
+
+def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inner=()):
+    """The stack every agent shares, in spec order; `inner` goes between budget and HITL.
+
+    Fallback only for the configured model (model=None): a test's fake model has no backup.
+    """
+    fallback = [ModelFallbackMiddleware(s.backup_model)] if model is None and s.backup_model else []
+    return [
+        TokenBudgetMiddleware(s.daily_token_budget_per_user, redis_client),
+        *inner,
+        *([HumanInTheLoopMiddleware(interrupt_on=interrupt_on)] if interrupt_on else []),
+        ModelCallLimitMiddleware(thread_limit=20, run_limit=8, exit_behavior="end"),
+        ToolRetryMiddleware(max_retries=2),
+        # Groq qwen sometimes emits a malformed tool call (400 tool_use_failed); a retry fixes
+        # it. Outside the fallback so each attempt is primary -> backup.
+        # on_failure="error": a failed call raises instead of posing as the model's answer
+        ModelRetryMiddleware(max_retries=2, on_failure="error"),
+        *fallback,
+    ]
 
 
 class TokenBudgetMiddleware(AgentMiddleware[AgentState, UserContext]):

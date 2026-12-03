@@ -1,0 +1,24 @@
+"""Writer: turns findings + analysis into the final cited Report. No tools.
+
+Runs as a subgraph of the research graph, on the parent's checkpointer.
+"""
+
+from langchain.agents import create_agent
+from langchain.agents.structured_output import ToolStrategy
+
+from app.agents.middleware import agent_middleware
+from app.core.config import Settings, get_settings
+from app.core.prompts import WRITER_SYSTEM
+from app.core.schemas import Report, UserContext
+
+
+def build_writer(model=None, *, settings: Settings | None = None, redis_client=None):
+    s = settings or get_settings()
+    return create_agent(
+        model or s.large_model,
+        tools=[],
+        system_prompt=WRITER_SYSTEM,
+        response_format=ToolStrategy(Report),
+        context_schema=UserContext,
+        middleware=agent_middleware(s, model, redis_client),
+    )
