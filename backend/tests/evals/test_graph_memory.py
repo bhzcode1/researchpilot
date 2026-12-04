@@ -55,7 +55,7 @@ def call(name, args, i):
 def test_pending_approval_survives_a_restart():
     cfg = {"configurable": {"thread_id": str(uuid4())}}
     p1 = pool()
-    g1 = graph(p1, ["analyst"], call("run_python", {"code": "print(1)"}, 1))
+    g1 = graph(p1, ["researcher"], call("run_python", {"code": "print(1)"}, 1))
     out = g1.invoke(new_turn("Simulate it"), cfg, context=CTX)
     assert out["__interrupt__"][0].value["action_requests"][0]["name"] == "run_python"
     p1.close()  # "restart": nothing from the first graph is left in memory
@@ -64,14 +64,14 @@ def test_pending_approval_survives_a_restart():
     g2 = graph(
         p2,
         ["writer"],
-        AIMessage("No analysis: Python was not approved."),  # analyst, after the rejection
-        call("Report", REPORT, 2),  # writer
+        call("Report", {**REPORT, "summary": "Python was not approved."}, 2),  # researcher
+        call("Report", REPORT, 3),  # writer
     )
     assert g2.get_state(cfg).interrupts  # the pause was read back from Postgres
     out = g2.invoke(Command(resume={"decisions": [{"type": "reject"}]}), cfg, context=CTX)
-    assert out["analysis"] == "No analysis: Python was not approved."
     assert out["report"]["summary"] == "s"
-    assert [m.name for m in out["messages"][1:]] == ["analyst", "writer"]
+    assert [m.name for m in out["messages"][1:]] == ["researcher", "writer"]
+    assert out["messages"][1].content == "Python was not approved."
     p2.close()
 
 

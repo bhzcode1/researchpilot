@@ -22,10 +22,21 @@ TABLE = "chunks"
 FILTER_COLUMNS = ["user_id", "doc_id"]
 
 
+# One engine of each kind per process: each holds a connection pool, and a new one per search
+# leaked pools until Postgres refused clients (trajectory eval, 2026-12-05).
+@lru_cache
+def sql_engine() -> sa.Engine:
+    return sa.create_engine(get_settings().database_url)
+
+
+@lru_cache
+def pg_engine() -> PGEngine:
+    return PGEngine.from_connection_string(url=get_settings().database_url)
+
+
 def get_vector_store(embeddings: Embeddings) -> PGVectorStore:
-    url = get_settings().database_url
-    engine = PGEngine.from_connection_string(url=url)
-    if not sa.inspect(sa.create_engine(url)).has_table(TABLE):
+    engine = pg_engine()
+    if not sa.inspect(sql_engine()).has_table(TABLE):
         engine.init_vectorstore_table(
             TABLE,
             vector_size=len(embeddings.embed_query("dimension probe")),

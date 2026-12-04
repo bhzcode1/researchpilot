@@ -88,15 +88,24 @@ def test_progress_shows_only_this_turn():
 
 
 def test_approval_inside_a_specialist_pauses_and_resumes_the_graph():
+    no_findings = {**REPORT, "findings": [], "summary": "Python was not approved."}
     g, _ = graph(
-        ["analyst", "writer"],
+        ["researcher", "writer"],
         call("run_python", {"code": "print(1)"}, 1),
-        AIMessage("No analysis: Python was not approved."),
-        call("Report", {**REPORT, "findings": []}, 2),
+        call("Report", no_findings, 2),  # researcher, after the rejection
+        call("Report", no_findings, 3),  # writer
     )
     out = g.invoke(new_turn("Simulate it"), CFG, context=CTX)
     (req,) = out["__interrupt__"][0].value["action_requests"]
     assert req["name"] == "run_python"
     out = g.invoke(Command(resume={"decisions": [{"type": "reject"}]}), CFG, context=CTX)
-    assert out["analysis"] == "No analysis: Python was not approved."
-    assert out["report"] is not None
+    assert [m.name for m in out["messages"][1:]] == ["researcher", "writer"]
+    assert out["report"]["summary"] == "Python was not approved."
+
+
+def test_analyst_before_any_findings_goes_to_the_researcher():
+    r, _ = router("analyst", "analyst")
+    sup = make_supervisor_node(r)
+    q = {"question": "q", "messages": [], "iterations": 0}
+    assert sup({**q, "findings": []})["next_agent"] == "researcher"
+    assert sup({**q, "findings": [{"claim": "c", "citations": []}]})["next_agent"] == "analyst"

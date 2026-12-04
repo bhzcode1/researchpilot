@@ -12,11 +12,10 @@ from langchain_core.runnables import Runnable, RunnableLambda
 from langchain_core.vectorstores import InMemoryVectorStore
 from pydantic import BaseModel, Field
 
-from app.core.config import get_settings
 from app.core.prompts import MULTI_QUERY_PROMPT
 from app.ingest.embed import get_embeddings
 from app.ingest.splitters import split
-from app.rag.store import TABLE, get_vector_store
+from app.rag.store import TABLE, get_vector_store, sql_engine
 
 
 def _require(user_id: str) -> None:
@@ -39,7 +38,7 @@ def tokenize(text: str) -> list[str]:
 
 def load_user_chunks(user_id: str) -> list[Document]:
     _require(user_id)
-    with sa.create_engine(get_settings().database_url).connect() as conn:
+    with sql_engine().connect() as conn:
         rows = conn.execute(
             sa.text(f"SELECT content, langchain_metadata FROM {TABLE} WHERE user_id = :u"),
             {"u": user_id},

@@ -43,7 +43,7 @@ def trace_graph(graph, question: str, ctx: UserContext) -> dict:
     """One graph run on a fresh thread: the supervisor's route and every tool any agent called."""
     usage = Usage()
     cfg = {"configurable": {"thread_id": str(uuid4())}, "callbacks": [usage]}
-    route, tools = [], []
+    route, tools, seen = [], [], set()
     for ns, update in graph.stream(
         new_turn(question), cfg, context=ctx, stream_mode="updates", subgraphs=True
     ):
@@ -53,7 +53,10 @@ def trace_graph(graph, question: str, ctx: UserContext) -> dict:
             if not ns and node == "supervisor":
                 route.append(upd["next_agent"])
             elif ns:  # inside a specialist agent
-                tools += tools_called(upd.get("messages") or [])
+                # a call can reappear in later updates (e.g. summarization rewrites history)
+                new = [m for m in upd.get("messages") or [] if getattr(m, "id", None) not in seen]
+                seen |= {m.id for m in new if getattr(m, "id", None)}
+                tools += tools_called(new)
     return {
         "route": [r for r in route if r != "FINISH"],
         "tools_called": tools,

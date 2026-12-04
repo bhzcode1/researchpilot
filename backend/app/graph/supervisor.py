@@ -34,6 +34,8 @@ def make_supervisor_node(router):
             nxt = "writer"  # last chance to turn what we have into a report
         else:
             nxt = router.invoke([("system", SUPERVISOR_SYSTEM), ("human", progress(state))]).next
+            if nxt == "analyst" and not state.get("findings"):
+                nxt = "researcher"  # the analyst only works on findings (dev: 3/18 routed it first)
         return {"next_agent": nxt, "iterations": it}
 
     return supervisor
