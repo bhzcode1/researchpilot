@@ -31,6 +31,16 @@ uv run pytest                     # run tests
 cd backend && uv run --group ui streamlit run ../frontend/streamlit_app.py
 ```
 
+Or the Next.js UI (live agent steps, approval modal) on the FastAPI backend:
+
+```bash
+cd backend && uv run uvicorn app.main:app --port 8000   # terminal 1
+cd web && npm install && npm run dev                    # terminal 2, http://localhost:3000
+```
+
+The UI calls `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`); the backend allows the
+origins in `CORS_ORIGINS`. To deploy it on Vercel, set the project's root directory to `web/`.
+
 ## Deploy (Streamlit Community Cloud + Neon + Upstash)
 
 Free hosting. Postgres and Redis are external.
