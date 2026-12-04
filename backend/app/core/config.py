@@ -21,6 +21,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot"
     redis_url: str = "redis://localhost:6379/0"
     daily_token_budget_per_user: int = 200_000
+    # MultiServerMCPClient config as JSON (see app.tools.mcp); its tools go to the researcher
+    mcp_servers: dict[str, dict] = {}
+    # origins the Next.js frontend is served from, as a JSON list
+    cors_origins: list[str] = ["http://localhost:3000"]
 
 
 @lru_cache

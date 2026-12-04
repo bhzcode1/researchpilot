@@ -13,6 +13,7 @@ from app.core.config import Settings, get_settings
 from app.core.prompts import RESEARCHER_SYSTEM
 from app.core.schemas import Report, UserContext
 from app.tools import TOOLS
+from app.tools.mcp import load_mcp_tools
 
 
 def build_researcher(
@@ -37,7 +38,7 @@ def build_researcher(
         )
     return create_agent(
         model or s.large_model,
-        tools=TOOLS,
+        tools=[*TOOLS, *load_mcp_tools(s.mcp_servers)],
         system_prompt=RESEARCHER_SYSTEM,
         # ToolStrategy, not provider JSON mode: Groq rejects JSON mode + tools, and the fallback
         # model must accept the same request as the primary
