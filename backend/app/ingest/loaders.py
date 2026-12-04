@@ -39,7 +39,7 @@ TRANSCRIPT_WINDOW = 1000  # max chars per Document (= chunk size, so windows sta
 
 
 def load(source: str) -> list[Document]:
-    """Load a GitHub repo, YouTube transcript, PDF (path or URL) or web page."""
+    """Load a GitHub repo, YouTube transcript, PDF (path or URL), web page or local .md/.txt."""
     if m := GITHUB.match(source):
         return load_github(*m.groups())
     if m := YOUTUBE.match(source):
@@ -48,9 +48,13 @@ def load(source: str) -> list[Document]:
         docs = PyPDFLoader(source).load()
     elif source.startswith(("http://", "https://")):
         docs = WebBaseLoader(source).load()
+    elif source.lower().endswith((".md", ".txt")):  # local only: the API takes PDF uploads
+        with open(source, encoding="utf-8") as f:
+            docs = [Document(f.read(), metadata={"source": source})]
     else:
         raise ValueError(
-            f"Unsupported source (expected .pdf, http(s) URL, GitHub repo or YouTube): {source}"
+            f"Unsupported source (expected .pdf, .md, .txt, http(s) URL, GitHub repo or YouTube): "
+            f"{source}"
         )
     for d in docs:  # prose only: this would destroy code indentation
         d.page_content = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", d.page_content)).strip()

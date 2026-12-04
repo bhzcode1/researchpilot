@@ -31,6 +31,7 @@ def build_researcher(
     graph.memory's Postgres checkpointer.
     """
     s = settings or get_settings()
+    g = s.guardrails
     if not subgraph:
         # the Report lands in checkpointed state; LangGraph will refuse unregistered types
         checkpointer = (checkpointer or InMemorySaver()).with_allowlist(
@@ -51,7 +52,11 @@ def build_researcher(
             redis_client,
             interrupt_on={"draft_email": True, "run_python": True},
             inner=[
-                PIIMiddleware("email", strategy="redact", apply_to_input=True),
+                PIIMiddleware(
+                    "email", strategy="redact", apply_to_input=True, apply_to_tool_results=g
+                ),
+                # cards in documents never reach the model, so it can't repeat them
+                *([PIIMiddleware("credit_card", apply_to_tool_results=True)] if g else []),
                 SummarizationMiddleware(model=model or s.small_model, trigger=("tokens", 8000)),
             ],
         ),
