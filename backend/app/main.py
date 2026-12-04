@@ -166,6 +166,9 @@ def ingest_source(
         source = str(path)
     else:
         source = url.strip()
+        # the loader also reads local paths (eval setup docs): never let a client name one
+        if not source.lower().startswith(("http://", "https://")):
+            raise HTTPException(422, "url must start with http:// or https://")
     try:
         r = ingest(source, user_id)
     except Exception as e:  # bad URL, blocked transcript, unreadable PDF

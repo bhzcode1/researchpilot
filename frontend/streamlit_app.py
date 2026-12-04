@@ -68,7 +68,11 @@ with st.sidebar:
     st.header("Sources")
     url = st.text_input("PDF, web page, GitHub repo or YouTube URL")
     if st.button("Add URL", disabled=not url.strip()):
-        add_source(url.strip(), url.strip())
+        # the loader also reads local paths: never let the browser name a server file
+        if url.strip().lower().startswith(("http://", "https://")):
+            add_source(url.strip(), url.strip())
+        else:
+            st.sidebar.error("The URL must start with http:// or https://")
     pdf = st.file_uploader("…or upload a PDF", type=["pdf"])
     if pdf and st.button("Add PDF"):
         if pdf.size > MAX_PDF_MB * 1_000_000:

@@ -55,6 +55,9 @@ def make_writer_node(agent):
             f"Question: {state['question']}\n\n<findings>\n{json.dumps(findings, indent=1)}\n"
             f"</findings>\n\n<analysis>\n{state.get('analysis') or 'none'}\n</analysis>"
         )
+        # carries work that isn't a finding (an email draft) through to the report
+        if notes := _this_turn(state, "researcher"):
+            prompt += f"\n\n<researcher_summary>\n{notes}\n</researcher_summary>"
         if runtime.store and (prefs := get_prefs(runtime.store, runtime.context.user_id)):
             prompt += f"\n\n<preferences>\n{prefs}\n</preferences>"
         out = agent.invoke({"messages": [HumanMessage(prompt)]}, context=runtime.context)
@@ -68,6 +71,13 @@ def make_writer_node(agent):
         }
 
     return writer
+
+
+def _this_turn(state: ResearchState, name: str) -> str:
+    """What the named specialist posted since the user's last message."""
+    msgs = state.get("messages") or []
+    start = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1) + 1
+    return "\n\n".join(m.text for m in msgs[start:] if isinstance(m, AIMessage) and m.name == name)
 
 
 def _quotes_as_docs(findings: list[dict]) -> list[Document]:

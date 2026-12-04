@@ -60,5 +60,8 @@ def test_input_validation():
     fb = {"run_id": "00000000-0000-0000-0000-000000000000", "score": 2}
     assert client.post("/feedback", json=fb).status_code == 422
     assert client.post("/ingest", data={"user_id": "u1"}).status_code == 422
+    for path in ("C:/secrets/notes.md", "/etc/app/key.txt", "file:///etc/passwd.pdf"):
+        r = client.post("/ingest", data={"user_id": "u1", "url": path})
+        assert r.status_code == 422 and "http" in r.text  # server files stay unreadable
     pdf = {"file": ("a.txt", b"x", "text/plain")}
     assert client.post("/ingest", data={"user_id": "u1"}, files=pdf).status_code == 415

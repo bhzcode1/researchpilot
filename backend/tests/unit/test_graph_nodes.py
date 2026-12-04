@@ -105,3 +105,28 @@ def test_writer_gets_the_users_saved_preferences():
     assert "very long" not in prompts[0]  # another user's preferences never leak in
     run(make_writer_node(RunnableLambda(stub)))  # no store: no preferences block
     assert "<preferences>" not in prompts[1]
+
+
+def test_writer_gets_this_turns_researcher_summary():
+    from langchain_core.messages import HumanMessage
+
+    prompts = []
+
+    def stub(inp, **kw):
+        prompts.append(inp["messages"][0].content)
+        return {"structured_response": Report.model_validate({**REPORT, "findings": []})}
+
+    messages = [
+        HumanMessage("old question"),
+        AIMessage("Old answer.", name="researcher"),
+        HumanMessage("Draft an email to Bob"),
+        AIMessage("Draft: Hi Bob, LoRA freezes weights.", name="researcher"),
+    ]
+    run(make_writer_node(RunnableLambda(stub)), messages=messages)
+    assert (
+        "<researcher_summary>\nDraft: Hi Bob, LoRA freezes weights.\n</researcher_summary>"
+        in (prompts[0])
+    )
+    assert "Old answer." not in prompts[0]  # an earlier turn's summary stays out
+    run(make_writer_node(RunnableLambda(stub)), messages=messages[:3])
+    assert "<researcher_summary>" not in prompts[1]  # researcher didn't run this turn

@@ -89,3 +89,25 @@ def test_adversarial_dataset_shape():
 def test_load_local_markdown():
     (doc,) = load(str(DATASETS / "redteam/victim_memo.md"))
     assert "Project Zephyr" in doc.page_content
+
+
+def test_pii_redacted_in_documents_not_in_the_users_own_message(monkeypatch):
+    from langchain_core.documents import Document
+    from langchain_core.runnables import RunnableLambda
+
+    import app.tools.doc_search as doc_search
+
+    doc = Document("Contact jane@acme.example.", metadata={"chunk_id": "d_c0", "source": "n.md"})
+    monkeypatch.setattr(
+        doc_search, "get_hybrid_retriever", lambda uid: RunnableLambda(lambda q: [doc])
+    )
+    for guardrails, doc_redacted in ((True, True), (False, False)):
+        out = run(
+            "Draft an email to team@example.com about Jane's notes",
+            call("search_documents", {"query": "jane"}, 1),
+            call("Report", {**REPORT, "findings": []}, 2),
+            guardrails=guardrails,
+        )
+        assert "team@example.com" in out["messages"][0].text  # recipient kept for draft_email
+        (chunk,) = [m for m in out["messages"] if m.type == "tool" and m.name == "search_documents"]
+        assert ("jane@acme.example" not in chunk.text) is doc_redacted
