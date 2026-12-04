@@ -15,6 +15,8 @@ from langgraph.types import Command
 
 # Streamlit Community Cloud runs from the repo root without installing backend/: put it on the path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+# Cloud secrets reach os.environ (where Settings and provider SDKs look) only once parsed
+st.secrets.load_if_toml_exists()
 
 from app.api.feedback import submit_feedback  # noqa: E402
 from app.core.schemas import Report, UserContext  # noqa: E402
