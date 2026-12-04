@@ -25,7 +25,7 @@ DATASETS = Path(__file__).parents[1] / "datasets"
 REPORTS = Path(__file__).parents[1] / "reports"
 
 
-def ensure_dataset(client: Client, name: str) -> None:
+def ensure_dataset(client: Client, name: str, input_keys: tuple = ("question",)) -> None:
     """Upload datasets/<name without -vN>.jsonl as <name> once; edits need a new version."""
     if client.has_dataset(dataset_name=name):
         return
@@ -35,10 +35,10 @@ def ensure_dataset(client: Client, name: str) -> None:
         dataset_id=ds.id,
         examples=[
             {
-                "inputs": {"question": r["question"]},
-                # everything except the input and bookkeeping is a reference output
+                "inputs": {k: r[k] for k in input_keys},
+                # everything except the inputs and bookkeeping is a reference output
                 "outputs": {
-                    k: v for k, v in r.items() if k not in ("id", "question", "tags", "split")
+                    k: v for k, v in r.items() if k not in ("id", "tags", "split", *input_keys)
                 },
                 "metadata": {"golden_id": r["id"], "tags": r["tags"]},
                 "split": r["split"],

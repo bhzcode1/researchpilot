@@ -407,10 +407,10 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
 - **Gate:** kappa reported; feedback loop working end to end
 
 ### Week 6: Full-tier features + safety  *(Full)*
-- [ ] MCP tools; Next.js frontend (live steps, citations, approval modal, feedback)
-- [ ] Red-team dataset + safety evaluators (E8)
-- [ ] Multi-turn simulation evals
-- **Gate:** safety pass rate and multi-turn scores reported
+- [x] MCP tools (`MCP_SERVERS` → researcher); FastAPI SSE API (`app/main.py`); Next.js frontend in `web/` (live steps, citations, approval modal, feedback)
+- [x] Red-team dataset (18 cases, 6 attacks) + safety evaluators + injection guard; E8 runner `evals/offline/run_safety.py --guardrails off|on` (not run yet)
+- [x] Multi-turn simulation evals: `multiturn.jsonl` (8 personas), `evals/offline/run_multiturn.py` (not run yet). Expect weak memory recall: specialists see only the current question, so "compare it with…" follow-ups lose the earlier topic
+- **Gate:** safety pass rate and multi-turn scores reported (pending: needs the eval runs)
 
 ### Week 7: Optimisation + launch  *(Full)*
 - [ ] Model tiering, caching, prompt caching, parallel tool calls (E6, E9)
