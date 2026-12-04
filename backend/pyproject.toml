@@ -28,6 +28,7 @@ dependencies = [
     "fastapi>=0.165.1",
     "langchain-mcp-adapters>=0.3.2",
     "python-multipart>=0.0.34",
+    "langchain-nvidia-ai-endpoints>=1.5.0",
 ]
 
 [dependency-groups]
