@@ -1,0 +1,95 @@
+{
+  "latency_s_p50": 58.7017575,
+  "experiment": "trajectories-v1-test-graph-faaceff8",
+  "judge": null,
+  "runs_ok": 8,
+  "runs_failed": 0,
+  "examples": 8,
+  "reps_per_example": {
+    "1": 8
+  },
+  "metrics": {
+    "ktokens": {
+      "mean": 22.605,
+      "ci95": [
+        10.667375,
+        38.726875
+      ],
+      "n": 8
+    },
+    "model_calls": {
+      "mean": 6.75,
+      "ci95": [
+        4.625,
+        9.25
+      ],
+      "n": 8
+    },
+    "routing_accuracy": {
+      "mean": 0.625,
+      "ci95": [
+        0.25,
+        0.875
+      ],
+      "n": 8
+    },
+    "tool_selection": {
+      "mean": 0.75,
+      "ci95": [
+        0.375,
+        1.0
+      ],
+      "n": 8
+    },
+    "trajectory_match": {
+      "mean": 0.625,
+      "ci95": [
+        0.25,
+        0.875
+      ],
+      "n": 8
+    }
+  },
+  "performance": {
+    "model_calls": {
+      "mean": 6.75,
+      "ci95": [
+        4.625,
+        9.25
+      ],
+      "n": 8
+    },
+    "cache_hits": {
+      "mean": 0.0,
+      "ci95": [
+        0.0,
+        0.0
+      ],
+      "n": 8
+    },
+    "total_tokens": {
+      "mean": 22605.0,
+      "ci95": [
+        10667.375,
+        38726.875
+      ],
+      "n": 8
+    },
+    "cost_usd": {
+      "mean": 0.018842862499999998,
+      "ci95": [
+        0.008668225,
+        0.0329883
+      ],
+      "n": 8
+    },
+    "latency_s_p95": {
+      "mean": 310.31810085,
+      "ci95": [
+        5.836606,
+        241.66647
+      ],
+      "n": 8
+    }
+  }
+}
