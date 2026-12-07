@@ -10,7 +10,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.agents.middleware import agent_middleware
 from app.core.config import Settings, get_settings
-from app.core.prompts import RESEARCHER_SYSTEM
+from app.core.llm import chat_model
+from app.core.prompts import PARALLEL_TOOLS_RULE, RESEARCHER_SYSTEM
 from app.core.schemas import Report, UserContext
 from app.tools import TOOLS
 from app.tools.mcp import load_mcp_tools
@@ -37,9 +38,9 @@ def build_researcher(
             [("app.core.schemas", "Report")]
         )
     return create_agent(
-        model or s.large_model,
+        model or chat_model(s.large_model, s),
         tools=[*TOOLS, *load_mcp_tools(s.mcp_servers)],
-        system_prompt=RESEARCHER_SYSTEM,
+        system_prompt=RESEARCHER_SYSTEM + (PARALLEL_TOOLS_RULE if s.parallel_tools else ""),
         # ToolStrategy, not provider JSON mode: Groq rejects JSON mode + tools, and the fallback
         # model must accept the same request as the primary
         response_format=ToolStrategy(Report),

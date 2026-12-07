@@ -10,7 +10,7 @@ def _settings(**kw) -> Settings:
     return Settings(large_model="p:large", small_model="p:small", **kw)
 
 
-def _fake(name: str):
+def _fake(name: str, **kw):
     return GenericFakeChatModel(messages=iter([AIMessage(content=name)]))
 
 
@@ -24,7 +24,7 @@ def test_falls_back_to_backup_when_primary_fails(monkeypatch):
     def broken(_):
         raise RuntimeError("provider down")
 
-    def init(name: str):
+    def init(name: str, **kw):
         return RunnableLambda(broken) if name == "p:large" else _fake(name)
 
     monkeypatch.setattr(llm, "init_chat_model", init)

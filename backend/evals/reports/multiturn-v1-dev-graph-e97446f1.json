@@ -1,0 +1,29 @@
+{
+  "latency_s_p50": 219.8334635,
+  "experiment": "multiturn-v1-dev-graph-e97446f1",
+  "judge": "groq:qwen/qwen3.8-27b",
+  "runs_ok": 4,
+  "runs_failed": 0,
+  "examples": 4,
+  "reps_per_example": {
+    "1": 4
+  },
+  "metrics": {
+    "goal_completion": {
+      "mean": 0.75,
+      "ci95": [
+        0.25,
+        1.0
+      ],
+      "n": 4
+    },
+    "memory_recall": {
+      "mean": 0.75,
+      "ci95": [
+        0.25,
+        1.0
+      ],
+      "n": 4
+    }
+  }
+}

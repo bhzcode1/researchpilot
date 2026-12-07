@@ -32,6 +32,7 @@ def cost(outputs: dict) -> dict:
     return {
         "results": [
             {"key": "model_calls", "score": outputs["model_calls"]},
-            {"key": "total_tokens", "score": outputs["total_tokens"]},
+            # LangSmith caps feedback scores at 1e5; exact figures: summarize()'s performance
+            {"key": "ktokens", "score": outputs["total_tokens"] / 1000},
         ]
     }

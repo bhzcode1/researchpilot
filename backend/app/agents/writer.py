@@ -8,6 +8,7 @@ from langchain.agents.structured_output import ToolStrategy
 
 from app.agents.middleware import agent_middleware
 from app.core.config import Settings, get_settings
+from app.core.llm import chat_model
 from app.core.prompts import WRITER_SYSTEM
 from app.core.schemas import Report, UserContext
 
@@ -15,7 +16,7 @@ from app.core.schemas import Report, UserContext
 def build_writer(model=None, *, settings: Settings | None = None, redis_client=None):
     s = settings or get_settings()
     return create_agent(
-        model or s.large_model,
+        model or chat_model(s.writer_model or s.large_model, s),
         tools=[],
         system_prompt=WRITER_SYSTEM,
         response_format=ToolStrategy(Report),

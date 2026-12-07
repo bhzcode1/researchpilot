@@ -12,6 +12,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 from langsmith import Client
+from langsmith.evaluation import evaluate_existing
 
 from app.core.config import get_settings
 from app.ingest.splitters import CHUNKINGS
@@ -64,10 +65,15 @@ def main() -> None:
     ap.add_argument("--no-judge", action="store_true", help="skip LLM judges; code metrics only")
     ap.add_argument("--concurrency", type=int, default=1)
     ap.add_argument("--summarize", metavar="EXPERIMENT", help="only re-read an existing experiment")
+    ap.add_argument("--rejudge", metavar="EXPERIMENT", help="run the LLM judges on its outputs")
     args = ap.parse_args()
     judge = args.judge or get_settings().judge_model
 
     client = Client()
+    if args.rejudge:
+        evaluate_existing(args.rejudge, evaluators=make_judges(judge), client=client)
+        summarize(client, args.rejudge, judge)
+        return
     if args.summarize:
         summarize(client, args.summarize, judge)
         return
@@ -179,9 +185,33 @@ def summarize(client: Client, experiment: str, judge: str | None = None) -> dict
         lo, hi = bootstrap_ci(xs)
         summary["metrics"][key] = {"mean": statistics.fmean(xs), "ci95": [lo, hi], "n": len(xs)}
         print(f"{key:<18}{statistics.fmean(xs):>7.3f}  [{lo:.3f}, {hi:.3f}]  {len(xs)}")
+    perf = performance([r for r in runs if not r.error], secs)
+    if perf:
+        summary["performance"] = perf
+        print("performance (from run outputs; per run):")
+        for key, v in perf.items():
+            print(f"  {key:<16}{v['mean']:>10.4g}  [{v['ci95'][0]:.4g}, {v['ci95'][1]:.4g}]")
     REPORTS.mkdir(exist_ok=True)
     (REPORTS / f"{experiment}.json").write_text(json.dumps(summary, indent=2))
     return summary
+
+
+PERF_KEYS = ("model_calls", "cache_hits", "total_tokens", "cost_usd")
+
+
+def performance(runs: list, secs: list[float]) -> dict:
+    """Cost and latency per run, read from the target's outputs (feedback caps scores at 1e5)."""
+    out = {}
+    for key in PERF_KEYS:
+        xs = [float(r.outputs[key]) for r in runs if key in (r.outputs or {})]
+        if xs:
+            lo, hi = bootstrap_ci(xs)
+            out[key] = {"mean": statistics.fmean(xs), "ci95": [lo, hi], "n": len(xs)}
+    if out and len(secs) >= 2:
+        # inclusive: never beyond the slowest run (the default extrapolates on small n)
+        p95 = statistics.quantiles(secs, n=20, method="inclusive")[-1]
+        out["latency_s_p95"] = {"mean": p95, "ci95": [min(secs), max(secs)], "n": len(secs)}
+    return out
 
 
 if __name__ == "__main__":

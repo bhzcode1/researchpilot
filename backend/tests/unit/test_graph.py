@@ -109,3 +109,21 @@ def test_analyst_before_any_findings_goes_to_the_researcher():
     q = {"question": "q", "messages": [], "iterations": 0}
     assert sup({**q, "findings": []})["next_agent"] == "researcher"
     assert sup({**q, "findings": [{"claim": "c", "citations": []}]})["next_agent"] == "analyst"
+
+
+def test_visit_caps_stop_research_and_writer_loops():
+    r, _ = router("researcher", "writer")
+    sup = make_supervisor_node(r)
+    turn = [
+        HumanMessage("q"),
+        AIMessage("r1", name="researcher"),
+        AIMessage("r2", name="researcher"),
+    ]
+    st = {"question": "q", "messages": turn, "findings": [], "iterations": 2}
+    assert sup(st)["next_agent"] == "writer"  # router said researcher: third pass capped
+    # a writer that returned no Report ends the turn instead of being asked again
+    st["messages"] = [*turn, AIMessage("no report", name="writer")]
+    assert sup(st)["next_agent"] == "FINISH"
+    # earlier turns don't count
+    st["messages"] = [*turn, AIMessage("w", name="writer"), HumanMessage("next q")]
+    assert sup(st)["next_agent"] == "writer"

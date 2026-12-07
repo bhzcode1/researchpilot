@@ -1,6 +1,7 @@
 """App settings, loaded once from environment variables (and the repo-root .env)."""
 
 from functools import lru_cache
+from typing import Literal
 
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
@@ -17,6 +18,23 @@ class Settings(BaseSettings):
     backup_model: str | None = None
     embedding_model: str = "huggingface:BAAI/bge-small-en-v1.5"
     judge_model: str | None = None
+    # tiering: the writer only formats findings into a Report; None = large_model
+    writer_model: str | None = None
+
+    # researcher batches independent lookups in one turn (they run in parallel); the cap holds
+    # for every agent either way
+    parallel_tools: bool = False
+    max_tool_calls_per_turn: int = 4
+
+    # Redis LLM cache (app.core.cache): off | small (router, grading, rewrites) | all
+    llm_cache: Literal["off", "small", "all"] = "off"
+    llm_cache_ttl_s: int = 24 * 3600
+    # USD per 1M tokens, for cost/query (app.core.observability). Reference list prices
+    # (OpenRouter / aggregators, 2026-12): the NVIDIA build endpoints the app uses are free.
+    model_prices: dict[str, dict[str, float]] = {
+        "nvidia/nemotron-3-ultra-550b-a55b": {"input": 0.60, "output": 3.60, "cached_input": 0.20},
+        "nvidia/nemotron-3.5-super-vl-120b-a12b": {"input": 0.20, "output": 0.50},
+    }
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot"
     redis_url: str = "redis://localhost:6379/0"

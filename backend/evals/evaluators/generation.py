@@ -7,6 +7,7 @@ from langchain.chat_models import init_chat_model
 from openevals.llm import create_llm_as_judge
 from openevals.prompts import CORRECTNESS_PROMPT, RAG_GROUNDEDNESS_PROMPT
 
+from evals.evaluators.backoff import with_backoff
 from evals.evaluators.retrieval import evidence_metrics, hit_at_k, mrr, recall_at_k
 
 
@@ -58,11 +59,13 @@ def abstention(outputs: dict, reference_outputs: dict) -> dict:
 def make_judges(judge_model: str) -> list:
     """LLM-judge evaluators. openevals needs a plain chat model, so no fallback wrapper here."""
     judge = init_chat_model(judge_model, max_retries=8)  # SDK backoff honours 429 retry-after
-    correctness = create_llm_as_judge(
-        prompt=CORRECTNESS_PROMPT, judge=judge, feedback_key="correctness"
+    correctness = with_backoff(
+        create_llm_as_judge(prompt=CORRECTNESS_PROMPT, judge=judge, feedback_key="correctness")
     )
-    grounded = create_llm_as_judge(
-        prompt=RAG_GROUNDEDNESS_PROMPT, judge=judge, feedback_key="groundedness"
+    grounded = with_backoff(
+        create_llm_as_judge(
+            prompt=RAG_GROUNDEDNESS_PROMPT, judge=judge, feedback_key="groundedness"
+        )
     )
 
     def correctness_ev(inputs: dict, outputs: dict, reference_outputs: dict) -> dict:

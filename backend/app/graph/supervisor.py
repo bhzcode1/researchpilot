@@ -7,6 +7,20 @@ from app.graph.state import ResearchState
 
 AGENTS = ("researcher", "analyst", "writer")
 MAX_ITERATIONS = 8  # at 8 the writer gets a last turn; past 8 the run ends
+# per user turn: re-research rarely finds more (dev baseline: up to 7 researcher passes on one
+# question, 43k tokens/query); a writer that returned no Report won't on a second try either
+MAX_RESEARCHER_VISITS = 2
+
+
+def visits(state: ResearchState) -> dict[str, int]:
+    """How many times each specialist has reported since the user's last message."""
+    msgs = state.get("messages") or []
+    start = max((i for i, m in enumerate(msgs) if isinstance(m, HumanMessage)), default=-1) + 1
+    out = dict.fromkeys(AGENTS, 0)
+    for m in msgs[start:]:
+        if isinstance(m, AIMessage) and m.name in AGENTS:
+            out[m.name] += 1
+    return out
 
 
 def progress(state: ResearchState) -> str:
@@ -26,7 +40,8 @@ def make_supervisor_node(router):
 
     def supervisor(state: ResearchState) -> dict:
         it = state.get("iterations", 0) + 1
-        if state.get("report"):
+        done = visits(state)
+        if state.get("report") or done["writer"]:
             nxt = "FINISH"
         elif it > MAX_ITERATIONS:
             nxt = "FINISH"
@@ -36,6 +51,8 @@ def make_supervisor_node(router):
             nxt = router.invoke([("system", SUPERVISOR_SYSTEM), ("human", progress(state))]).next
             if nxt == "analyst" and not state.get("findings"):
                 nxt = "researcher"  # the analyst only works on findings (dev: 3/18 routed it first)
+            if nxt == "researcher" and done["researcher"] >= MAX_RESEARCHER_VISITS:
+                nxt = "writer"
         return {"next_agent": nxt, "iterations": it}
 
     return supervisor

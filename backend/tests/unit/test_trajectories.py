@@ -86,4 +86,4 @@ def test_trajectory_needs_route_and_tools():
     )
     assert trajectory_match({**good, "route": ["writer"]}, ref)["score"] == 0.0
     assert trajectory_match({**good, "tools_called": ["web_search"]}, ref)["score"] == 0.0
-    assert [r["score"] for r in cost({"model_calls": 3, "total_tokens": 90})["results"]] == [3, 90]
+    assert [r["score"] for r in cost({"model_calls": 3, "total_tokens": 9000})["results"]] == [3, 9]

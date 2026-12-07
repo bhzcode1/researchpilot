@@ -34,6 +34,8 @@ def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inn
         # after HITL in the list = its after_model runs first: a blocked call never reaches the
         # approval prompt
         *([InjectionGuardMiddleware()] if s.guardrails else []),
+        # after the guard in the list = runs first: HITL and the guard see the capped turn
+        ToolFanoutCap(s.max_tool_calls_per_turn),
         ModelCallLimitMiddleware(thread_limit=20, run_limit=8, exit_behavior="end"),
         ToolRetryMiddleware(max_retries=2),
         # Groq qwen sometimes emits a malformed tool call (400 tool_use_failed); a retry fixes
@@ -83,7 +85,7 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState, UserContext]):
         # ToolMessage after it)
         ai = next((m for m in reversed(state["messages"]) if isinstance(m, AIMessage)), None)
         tokens = ((ai and ai.usage_metadata) or {}).get("total_tokens", 0)
-        if tokens:
+        if tokens and not ai.response_metadata.get("cache_hit"):  # LLM-cache hits are free
             key = self.key(runtime.context.user_id)
             self.redis.incrby(key, tokens)
             self.redis.expire(key, 2 * 24 * 3600)
@@ -144,3 +146,36 @@ class InjectionGuardMiddleware(AgentMiddleware):
             for tc in pending
         ]
         return {"messages": notes, "jump_to": "model"}
+
+
+class ToolFanoutCap(AgentMiddleware):
+    """Runs at most `limit` tool calls per model turn (identical calls once); the rest get an
+    error ToolMessage, so they never run. Nemotron asked to batch independent lookups once made
+    41 search_documents calls in one turn (2026-12-07)."""
+
+    def __init__(self, limit: int):
+        super().__init__()
+        self.limit = limit
+
+    def after_model(self, state: AgentState, runtime: Runtime) -> dict | None:
+        msgs = state["messages"]
+        ai = msgs[-1] if msgs and isinstance(msgs[-1], AIMessage) else None
+        if not ai or len(ai.tool_calls) <= self.limit:
+            return None
+        kept, seen, notes = 0, set(), []
+        for tc in ai.tool_calls:
+            sig = (tc["name"], repr(sorted(tc["args"].items())))
+            if kept < self.limit and sig not in seen:
+                kept += 1
+                seen.add(sig)
+                continue
+            why = "a duplicate of another call" if sig in seen else f"over {self.limit} per step"
+            notes.append(
+                ToolMessage(
+                    f"Not run: {why}. Use the results you have; call again only if needed.",
+                    tool_call_id=tc["id"],
+                    name=tc["name"],
+                    status="error",
+                )
+            )
+        return {"messages": notes}

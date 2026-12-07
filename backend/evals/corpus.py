@@ -1,6 +1,8 @@
 """Eval corpus. Gold chunk_ids in golden.jsonl depend on EVAL_USER, these URLs and the splitter
 settings: changing any of them invalidates the dataset (bump its version)."""
 
+import sys
+
 from app.ingest.pipeline import ingest
 
 EVAL_USER = "eval"
@@ -20,12 +22,19 @@ def eval_user(chunking: str = "1000-150") -> str:
     return EVAL_USER if chunking == "1000-150" else f"{EVAL_USER}-{chunking}"
 
 
-def ingest_corpus(chunking: str = "1000-150") -> list[dict]:
-    return [ingest(src, eval_user(chunking), chunking=chunking) for src in SOURCES]
+def ingest_corpus(chunking: str = "1000-150") -> list[dict | None]:
+    """A source that fails to load is skipped with a warning (YouTube blocks transcript fetches
+    from cloud IPs, e.g. the nightly workflow); questions on it then score as misses."""
+    out = []
+    for src in SOURCES:
+        try:
+            out.append(ingest(src, eval_user(chunking), chunking=chunking))
+        except Exception as e:  # noqa: BLE001
+            print(f"WARNING: skipped eval source {src}: {e!r}", file=sys.stderr)
+            out.append(None)
+    return out
 
 
 if __name__ == "__main__":
-    import sys
-
     for src, r in zip(SOURCES, ingest_corpus(*sys.argv[1:2]), strict=True):
         print(src, r)

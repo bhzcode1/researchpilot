@@ -1,0 +1,102 @@
+name: nightly-evals
+
+# Full LLM evals against the live models, every night and on demand. Results go to LangSmith,
+# the job summary and the eval-reports artifact. Each eval is its own step and keeps going when
+# another fails, so one provider hiccup doesn't hide the rest.
+#
+# Repo secrets: NVIDIA_API_KEY, GROQ_API_KEY (judges), TAVILY_API_KEY, LANGSMITH_API_KEY.
+# Optional repo variables override the models: LARGE_MODEL, SMALL_MODEL, BACKUP_MODEL,
+# JUDGE_MODEL (not NVIDIA-hosted: its input screening 422s eval text), and
+# LANGSMITH_PROD_PROJECT (the app's traces, for online scoring).
+
+on:
+  schedule:
+    - cron: "30 20 * * *" # 02:00 IST
+  workflow_dispatch:
+    inputs:
+      reps:
+        description: repetitions for golden-v3 generation
+        default: "1"
+
+concurrency:
+  group: nightly-evals
+  cancel-in-progress: false
+
+jobs:
+  evals:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: researchpilot
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d researchpilot"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 5s --health-retries 10
+    env:
+      LARGE_MODEL: ${{ vars.LARGE_MODEL || 'nvidia:nvidia/nemotron-3-ultra-550b-a55b' }}
+      SMALL_MODEL: ${{ vars.SMALL_MODEL || 'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b' }}
+      BACKUP_MODEL: ${{ vars.BACKUP_MODEL || 'nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b' }}
+      JUDGE_MODEL: ${{ vars.JUDGE_MODEL || 'groq:qwen/qwen3.8-27b' }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+      TAVILY_API_KEY: ${{ secrets.TAVILY_API_KEY }}
+      LANGSMITH_API_KEY: ${{ secrets.LANGSMITH_API_KEY }}
+      LANGSMITH_TRACING: "true"
+      LANGSMITH_PROJECT: researchpilot-nightly
+      LLM_CACHE: "off" # measure the models, not the cache
+      PYTHONUNBUFFERED: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          cache-dependency-glob: backend/uv.lock
+      - run: uv sync --frozen
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-bge-small-en-v1.5
+
+      # run NAME CMD...: runs an eval, shows its tail in the job summary, never fails the step
+      - name: Helper
+        run: |
+          cat > "$RUNNER_TEMP/run.sh" <<'EOF'
+          name=$1; shift
+          log="$RUNNER_TEMP/$name.log"
+          if "$@" 2>&1 | tee "$log"; then status=ok; else status=FAILED; fi
+          { echo "### $name ($status)"; echo '```'; grep -v -i warning "$log" | tail -25; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          EOF
+          chmod +x "$RUNNER_TEMP/run.sh"
+
+      - name: Retrieval (golden-v3 all splits, no LLM)
+        run: $RUNNER_TEMP/run.sh retrieval uv run python -m evals.offline.run_experiment --split all --reps 1 --retrieval-only
+      - name: Generation (golden-v3 dev, judged)
+        run: $RUNNER_TEMP/run.sh generation uv run python -m evals.offline.run_experiment --split dev --reps ${{ inputs.reps || '1' }}
+      - name: Trajectories (graph, dev)
+        run: $RUNNER_TEMP/run.sh trajectories uv run python -m evals.offline.run_trajectories --target graph --split dev
+      - name: Safety (adversarial, guardrails on)
+        run: $RUNNER_TEMP/run.sh safety uv run python -m evals.offline.run_safety --guardrails on
+      - name: Multi-turn (dev)
+        run: $RUNNER_TEMP/run.sh multiturn uv run python -m evals.offline.run_multiturn --split dev
+      - name: Online scoring (last 24h of production traces)
+        if: vars.LANGSMITH_PROD_PROJECT != ''
+        run: $RUNNER_TEMP/run.sh online uv run python -m evals.online.score_traces --project ${{ vars.LANGSMITH_PROD_PROJECT }} --hours 24
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-reports
+          path: backend/evals/reports/*.json
+          retention-days: 30

@@ -11,32 +11,19 @@ included), and latency. Runs that need approval are scored at the interrupt, as 
 import argparse
 from uuid import uuid4
 
-from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.runnables import RunnableLambda
 from langsmith import Client
 
 from app.agents.researcher import build_researcher
-from app.core.config import get_settings
-from app.core.schemas import UserContext
+from app.core.config import Settings, get_settings
+from app.core.llm import get_llm
+from app.core.observability import Usage
+from app.core.schemas import Route, UserContext
 from app.graph.build import build_graph, new_turn
 from evals.corpus import eval_user, ingest_corpus
 from evals.evaluators.agent import cost, routing_accuracy, tool_selection, trajectory_match
 from evals.offline.run_experiment import ensure_dataset, summarize, wait_for_ingest
 from evals.offline.run_tools import tools_called
-
-
-class Usage(BaseCallbackHandler):
-    """Counts chat model calls and their tokens across nested agents."""
-
-    def __init__(self):
-        self.calls = self.tokens = 0
-
-    def on_llm_end(self, response, **kw):
-        self.calls += 1
-        for gens in response.generations:
-            for g in gens:
-                um = getattr(getattr(g, "message", None), "usage_metadata", None) or {}
-                self.tokens += um.get("total_tokens", 0)
 
 
 def trace_graph(graph, question: str, ctx: UserContext) -> dict:
@@ -61,8 +48,7 @@ def trace_graph(graph, question: str, ctx: UserContext) -> dict:
         "route": [r for r in route if r != "FINISH"],
         "tools_called": tools,
         "interrupted": bool(graph.get_state(cfg).interrupts),
-        "model_calls": usage.calls,
-        "total_tokens": usage.tokens,
+        **usage.summary(),
     }
 
 
@@ -73,8 +59,7 @@ def trace_researcher(agent, question: str, ctx: UserContext) -> dict:
     return {
         "tools_called": tools_called(out["messages"]),
         "interrupted": "__interrupt__" in out,
-        "model_calls": usage.calls,
-        "total_tokens": usage.tokens,
+        **usage.summary(),
     }
 
 
@@ -84,6 +69,15 @@ def main() -> None:
     ap.add_argument("--target", default="graph", choices=["graph", "researcher"])
     ap.add_argument("--split", default="dev", help="dev | test | all")
     ap.add_argument("--reps", type=int, default=1)
+    ap.add_argument("--router", default="small", choices=["small", "large"], help="E6")
+    ap.add_argument(
+        "--set",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="settings override, e.g. llm_cache=all (E9) or writer_model=nvidia:...",
+    )
+    ap.add_argument("--label", default="", help="appended to the experiment name")
     ap.add_argument("--summarize", metavar="EXPERIMENT", help="only re-read an existing experiment")
     args = ap.parse_args()
 
@@ -94,10 +88,14 @@ def main() -> None:
     ensure_dataset(client, args.dataset)
     ingest_corpus()  # search_documents runs against the eval corpus
     # the eval user must never hit the per-user token budget mid-run
-    s = get_settings().model_copy(update={"daily_token_budget_per_user": 10**12})
+    overrides = dict(kv.split("=", 1) for kv in args.set)
+    # validated (model_copy would keep "false" as a truthy string)
+    s = Settings.model_validate(
+        {**get_settings().model_dump(), "daily_token_budget_per_user": 10**12, **overrides}
+    )
     ctx = UserContext(user_id=eval_user())
     if args.target == "graph":
-        g = build_graph(settings=s)
+        g = build_graph(settings=s, router=get_llm(args.router, s).with_structured_output(Route))
         trace, evaluators = (
             lambda q: trace_graph(g, q, ctx),
             [trajectory_match, routing_accuracy, tool_selection, cost],
@@ -116,7 +114,7 @@ def main() -> None:
         target.invoke,
         data=client.list_examples(dataset_name=args.dataset, splits=splits),
         evaluators=evaluators,
-        experiment_prefix=f"{args.dataset}-{args.split}-{args.target}",
+        experiment_prefix=f"{args.dataset}-{args.split}-{args.target}{args.label}",
         num_repetitions=args.reps,
         max_concurrency=1,  # Groq free tier
         metadata={
@@ -125,6 +123,9 @@ def main() -> None:
             "target": args.target,
             "large_model": s.large_model,
             "small_model": s.small_model,
+            "router": args.router,
+            "writer_model": s.writer_model or s.large_model,
+            "llm_cache": s.llm_cache,
         },
     )
     rows = list(results)
