@@ -44,7 +44,7 @@ def load(source: str) -> list[Document]:
         return load_github(*m.groups())
     if m := YOUTUBE.match(source):
         return load_youtube(m.group(1))
-    if source.lower().endswith(".pdf"):
+    if source.lower().endswith(".pdf") or _is_pdf_url(source):
         docs = PyPDFLoader(source).load()
     elif source.startswith(("http://", "https://")):
         docs = WebBaseLoader(source).load()
@@ -59,6 +59,18 @@ def load(source: str) -> list[Document]:
     for d in docs:  # prose only: this would destroy code indentation
         d.page_content = re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+", " ", d.page_content)).strip()
     return [d for d in docs if d.page_content]
+
+
+def _is_pdf_url(source: str) -> bool:
+    """A URL that serves a PDF without ending in .pdf (arxiv.org/pdf/2106.09685): read as a web
+    page, its bytes went in as text and Postgres rejected the NULs."""
+    if not source.startswith(("http://", "https://")):
+        return False
+    try:
+        r = requests.head(source, allow_redirects=True, timeout=15)
+    except requests.RequestException:
+        return False  # let the web loader report the real error
+    return r.headers.get("content-type", "").split(";")[0].strip().lower() == "application/pdf"
 
 
 def _download(url: str) -> bytes:

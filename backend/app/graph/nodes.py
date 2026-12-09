@@ -7,7 +7,7 @@ The agents get the graph's runtime context (UserContext) so tools and the budget
 import json
 
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
 from app.core.schemas import UserContext
@@ -26,9 +26,15 @@ def make_researcher_node(agent):
         report = out.get("structured_response")
         if report is None:  # stopped early (budget, call limit): pass its last message on
             return {"findings": [], "messages": [AIMessage(_last_text(out), name="researcher")]}
+        # the summary may only paraphrase an email draft: pass the draft itself on to the writer
+        drafts = [
+            m.text
+            for m in out["messages"]
+            if isinstance(m, ToolMessage) and m.name == "draft_email" and m.text.startswith("DRAFT")
+        ]
         return {
             "findings": [f.model_dump() for f in report.findings],
-            "messages": [AIMessage(report.summary, name="researcher")],
+            "messages": [AIMessage("\n\n".join([report.summary, *drafts]), name="researcher")],
         }
 
     return researcher

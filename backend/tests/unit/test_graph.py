@@ -127,3 +127,17 @@ def test_visit_caps_stop_research_and_writer_loops():
     # earlier turns don't count
     st["messages"] = [*turn, AIMessage("w", name="writer"), HumanMessage("next q")]
     assert sup(st)["next_agent"] == "writer"
+
+
+def test_no_second_research_pass_once_there_are_findings():
+    r, _ = router("researcher", "researcher")
+    sup = make_supervisor_node(r)
+    st = {
+        "question": "q",
+        "messages": [HumanMessage("q"), AIMessage("r1", name="researcher")],
+        "findings": [],
+        "iterations": 1,
+    }
+    assert sup(st)["next_agent"] == "researcher"  # first pass found nothing: one retry
+    st["findings"] = [{"claim": "x"}]
+    assert sup(st)["next_agent"] == "writer"

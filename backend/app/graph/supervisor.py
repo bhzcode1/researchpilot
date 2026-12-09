@@ -51,7 +51,12 @@ def make_supervisor_node(router):
             nxt = router.invoke([("system", SUPERVISOR_SYSTEM), ("human", progress(state))]).next
             if nxt == "analyst" and not state.get("findings"):
                 nxt = "researcher"  # the analyst only works on findings (dev: 3/18 routed it first)
-            if nxt == "researcher" and done["researcher"] >= MAX_RESEARCHER_VISITS:
+            # a second pass only when the first found nothing (dev: re-research with findings was
+            # 4 of 6 routing misses and never helped the answer)
+            if nxt == "researcher" and (
+                done["researcher"] >= MAX_RESEARCHER_VISITS
+                or (done["researcher"] and state.get("findings"))
+            ):
                 nxt = "writer"
         return {"next_agent": nxt, "iterations": it}
 

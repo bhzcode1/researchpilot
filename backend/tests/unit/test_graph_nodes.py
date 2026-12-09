@@ -1,5 +1,7 @@
+from types import SimpleNamespace
+
 from langchain_core.documents import Document
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
 from langgraph.graph import END, START, StateGraph
 from langgraph.store.memory import InMemoryStore
@@ -53,6 +55,17 @@ def test_researcher_node_writes_findings(monkeypatch):
     assert finding["claim"] == "Weights are frozen."
     assert finding["citations"][0]["chunk_id"] == "d1_c3"
     assert [m.name for m in out["messages"]] == ["researcher"]  # agent internals stay inside
+
+
+def test_researcher_node_passes_the_email_draft_itself_to_the_writer():
+    draft = "DRAFT (not sent)\nTo: group\nSubject: Friday\n\nWe move to Friday at 3pm."
+    out = {
+        "messages": [ToolMessage(draft, name="draft_email", tool_call_id="1")],
+        "structured_response": Report.model_validate(REPORT),
+    }
+    agent = SimpleNamespace(invoke=lambda inp, context: out)
+    (msg,) = run(make_researcher_node(agent))["messages"]
+    assert msg.content.startswith(REPORT["summary"]) and draft in msg.content
 
 
 def test_researcher_node_over_budget_gives_no_findings():

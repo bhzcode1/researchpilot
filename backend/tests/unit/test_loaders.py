@@ -117,3 +117,26 @@ def test_web_page_language_metadata_is_not_treated_as_code():
     # WebBaseLoader sets metadata["language"] = "en" from <html lang>; that used to crash split()
     doc = Document(page_content="Example text. " * 200, metadata={"language": "en"})
     assert len(split([doc], 1000, 150)) > 1
+
+
+@pytest.mark.parametrize(
+    ("content_type", "loader"),
+    [("application/pdf", "PyPDFLoader"), ("text/html; charset=utf-8", "WebBaseLoader")],
+)
+def test_url_without_pdf_extension_is_routed_by_content_type(monkeypatch, content_type, loader):
+    monkeypatch.setattr(
+        loaders.requests,
+        "head",
+        lambda *a, **k: SimpleNamespace(headers={"content-type": content_type}),
+    )
+    used = []
+    for name in ("PyPDFLoader", "WebBaseLoader"):
+        monkeypatch.setattr(
+            loaders,
+            name,
+            lambda src, name=name: SimpleNamespace(
+                load=lambda: used.append(name) or [Document("x")]
+            ),
+        )
+    loaders.load("https://arxiv.org/pdf/2106.09685")
+    assert used == [loader]

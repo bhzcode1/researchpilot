@@ -14,7 +14,7 @@ def chat_model(name: str, settings: Settings | None = None) -> BaseChatModel:
     """One configured model, with the Redis LLM cache if LLM_CACHE covers its tier."""
     s = settings or get_settings()
     tier = "small" if name == s.small_model else "large"
-    return init_chat_model(name, cache=llm_cache(tier, s))
+    return init_chat_model(name, cache=llm_cache(tier, s), max_tokens=s.max_output_tokens)
 
 
 def get_llm(

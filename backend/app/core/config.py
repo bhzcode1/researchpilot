@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     max_tool_calls_per_turn: int = 4
 
     # Redis LLM cache (app.core.cache): off | small (router, grading, rewrites) | all
+    # output cap per model call. ChatNVIDIA defaults to 1024, which cut the researcher's Report off
+    # mid-JSON (finish_reason=length): no findings, so the supervisor re-sent the researcher
+    max_output_tokens: int = 8192
     llm_cache: Literal["off", "small", "all"] = "off"
     llm_cache_ttl_s: int = 24 * 3600
     # USD per 1M tokens, for cost/query (app.core.observability). Reference list prices
