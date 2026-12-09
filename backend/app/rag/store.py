@@ -26,12 +26,13 @@ FILTER_COLUMNS = ["user_id", "doc_id"]
 # leaked pools until Postgres refused clients (trajectory eval, 2026-12-05).
 @lru_cache
 def sql_engine() -> sa.Engine:
-    return sa.create_engine(get_settings().database_url)
+    return sa.create_engine(get_settings().database_url, pool_pre_ping=True)
 
 
 @lru_cache
 def pg_engine() -> PGEngine:
-    return PGEngine.from_connection_string(url=get_settings().database_url)
+    # pre-ping: Neon drops connections when it suspends an idle database (see app.graph.memory)
+    return PGEngine.from_connection_string(url=get_settings().database_url, pool_pre_ping=True)
 
 
 def get_vector_store(embeddings: Embeddings) -> PGVectorStore:
@@ -48,6 +49,10 @@ def get_vector_store(embeddings: Embeddings) -> PGVectorStore:
 
 @lru_cache
 def get_record_manager() -> SQLRecordManager:
-    rm = SQLRecordManager(f"pgvector/{TABLE}", db_url=get_settings().database_url)
+    rm = SQLRecordManager(
+        f"pgvector/{TABLE}",
+        db_url=get_settings().database_url,
+        engine_kwargs={"pool_pre_ping": True},
+    )
     rm.create_schema()
     return rm

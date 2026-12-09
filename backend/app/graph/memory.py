@@ -17,7 +17,17 @@ def new_pool(max_size: int = 10) -> ConnectionPool:
     url = get_settings().database_url.replace("postgresql+psycopg://", "postgresql://", 1)
     # autocommit + dict rows + no prepared statements: what the langgraph Postgres classes need
     kwargs = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
-    return ConnectionPool(url, min_size=1, max_size=max_size, kwargs=kwargs, open=True)
+    # Neon suspends an idle database and drops its connections (AdminShutdown on the next query):
+    # test each connection on checkout, and retire idle ones before Neon's 5-minute suspend
+    return ConnectionPool(
+        url,
+        min_size=1,
+        max_size=max_size,
+        kwargs=kwargs,
+        open=True,
+        check=ConnectionPool.check_connection,
+        max_idle=120,
+    )
 
 
 get_pool = lru_cache(new_pool)  # the app's one pool
