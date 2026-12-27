@@ -23,7 +23,7 @@ from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from langchain_core.messages import AIMessageChunk
+from langchain_core.messages import AIMessage, AIMessageChunk
 from langgraph.types import Command
 from pydantic import BaseModel, Field
 
@@ -97,6 +97,10 @@ def _stream(graph, payload, thread_id: str, user_id: str) -> Iterator[str]:
             if mode == "messages":
                 msg, meta = chunk
                 if isinstance(msg, AIMessageChunk) and msg.text:
+                    yield _sse("token", {"node": meta.get("langgraph_node"), "text": msg.text})
+                elif isinstance(msg, AIMessage) and msg.text:
+                    # Agent nodes invoke their inner graph to completion, so LangGraph can emit
+                    # one full AIMessage instead of chunks. Keep the same SSE token event shape.
                     yield _sse("token", {"node": meta.get("langgraph_node"), "text": msg.text})
             elif "__interrupt__" in chunk:
                 actions = chunk["__interrupt__"][0].value["action_requests"]

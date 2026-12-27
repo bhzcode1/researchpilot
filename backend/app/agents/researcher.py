@@ -25,7 +25,7 @@ def build_researcher(
     redis_client=None,
     subgraph: bool = False,
 ):
-    """model: a chat model (tests pass a fake); default LARGE_MODEL with BACKUP_MODEL fallback.
+    """model: a chat model (tests pass a fake); default configured Ollama model.
     subgraph=True: no checkpointer of its own, so it uses the parent graph's (interrupts reach it).
 
     Standalone (eval runners) it keeps InMemorySaver; in the app it runs inside the graph, on
@@ -62,7 +62,9 @@ def build_researcher(
                     if s.guardrails
                     else []
                 ),
-                SummarizationMiddleware(model=model or s.small_model, trigger=("tokens", 8000)),
+                SummarizationMiddleware(
+                    model=model or chat_model(s.small_model, s), trigger=("tokens", 8000)
+                ),
             ],
         ),
     )

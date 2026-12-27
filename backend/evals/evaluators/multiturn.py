@@ -1,7 +1,8 @@
 """Multi-turn evaluators: LLM judges over a whole simulated conversation's transcript."""
 
-from langchain.chat_models import init_chat_model
 from openevals.llm import create_llm_as_judge
+
+from app.core.llm import chat_model
 
 GOAL_PROMPT = """You grade a conversation between a user and a research assistant.
 
@@ -32,7 +33,7 @@ def transcript(trajectory: list[dict]) -> str:
 
 
 def make_multiturn_evaluators(judge_model: str) -> list:
-    judge = init_chat_model(judge_model, max_retries=8)  # SDK backoff honours 429s
+    judge = chat_model(judge_model)
     goal = create_llm_as_judge(prompt=GOAL_PROMPT, judge=judge, feedback_key="goal_completion")
     memory = create_llm_as_judge(prompt=MEMORY_PROMPT, judge=judge, feedback_key="memory_recall")
 

@@ -18,12 +18,12 @@ import hashlib
 import os
 from datetime import UTC, datetime, timedelta
 
-from langchain.chat_models import init_chat_model
 from langsmith import Client
 from openevals.llm import create_llm_as_judge
 from pydantic import ValidationError
 
 from app.core.config import get_settings
+from app.core.llm import chat_model
 from app.core.schemas import Report
 from evals.evaluators.generation import answer_text
 from evals.judges.prompts import RUBRIC_GROUNDEDNESS
@@ -87,7 +87,7 @@ def main() -> None:
     project = args.project or os.environ.get("LANGSMITH_PROJECT", "default")
     judge = None
     if not args.no_judge:
-        llm = init_chat_model(args.judge or get_settings().judge_model, max_retries=8)
+        llm = chat_model(args.judge or get_settings().judge_model)
         judge = create_llm_as_judge(prompt=RUBRIC_GROUNDEDNESS, judge=llm)
 
     client = Client()

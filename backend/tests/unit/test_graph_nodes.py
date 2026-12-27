@@ -63,7 +63,7 @@ def test_researcher_node_passes_the_email_draft_itself_to_the_writer():
         "messages": [ToolMessage(draft, name="draft_email", tool_call_id="1")],
         "structured_response": Report.model_validate(REPORT),
     }
-    agent = SimpleNamespace(invoke=lambda inp, context: out)
+    agent = SimpleNamespace(invoke=lambda inp, context, config: out)
     (msg,) = run(make_researcher_node(agent))["messages"]
     assert msg.content.startswith(REPORT["summary"]) and draft in msg.content
 

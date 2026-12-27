@@ -60,7 +60,7 @@ a retrieval regression gate (`ci.yml`).
 ## Quick start
 
 ```bash
-cp .env.example .env              # fill in keys and model names
+cp .env.example .env              # set Ollama URL/model and tool/API keys
 docker compose up -d              # Postgres (pgvector) + Redis
 cd backend && uv sync             # install deps
 uv run pytest                     # run tests
@@ -95,14 +95,12 @@ Free hosting. Postgres and Redis are external.
    Python 3.13 and paste the secrets as TOML (top-level keys become environment variables):
 
    ```toml
-   NVIDIA_API_KEY = "..."
    TAVILY_API_KEY = "..."
    LANGSMITH_API_KEY = "..."
    DATABASE_URL = "postgresql+psycopg://...?sslmode=require"
    REDIS_URL = "rediss://..."
-   LARGE_MODEL = "..."        # same values as .env
-   SMALL_MODEL = "..."
-   BACKUP_MODEL = "..."
+   OLLAMA_BASE_URL = "http://<ollama-host>:11434" # must be reachable from the app host
+   OLLAMA_MODEL = "qwen2.5-coder:7b"
    LLM_CACHE = "all"          # Redis LLM cache (E9); "off" to disable
    LANGSMITH_TRACING = "true"
    LANGSMITH_PROJECT = "researchpilot-prod"

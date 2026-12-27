@@ -17,11 +17,11 @@ import statistics
 from collections import Counter
 from pathlib import Path
 
-from langchain.chat_models import init_chat_model
 from langsmith import Client
 from openevals.llm import create_llm_as_judge
 
 from app.core.config import get_settings
+from app.core.llm import chat_model
 from evals.evaluators.generation import answer_text
 from evals.judges.prompts import PROMPTS
 
@@ -199,7 +199,7 @@ def score(judge_model: str, prompts: list[str], split: str) -> None:
         for line in CACHE.read_text("utf-8").splitlines():
             c = json.loads(line)
             cache[c["run_id"], c["judge"], c["prompt"], c["key"]] = c["score"]
-    llm = init_chat_model(judge_model, max_retries=8)  # SDK backoff honours 429 retry-after
+    llm = chat_model(judge_model)
 
     # few-shot rows are left out of every prompt's metrics, so the comparison stays paired
     shots = {p: {k: few_shot(all_rows, k) if p != "base" else [] for k in KEYS} for p in prompts}

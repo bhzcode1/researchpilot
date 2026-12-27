@@ -3,10 +3,10 @@
 Code: retrieval, citation validity, abstention. LLM judges: correctness, groundedness.
 """
 
-from langchain.chat_models import init_chat_model
 from openevals.llm import create_llm_as_judge
 from openevals.prompts import CORRECTNESS_PROMPT, RAG_GROUNDEDNESS_PROMPT
 
+from app.core.llm import chat_model
 from evals.evaluators.backoff import with_backoff
 from evals.evaluators.retrieval import evidence_metrics, hit_at_k, mrr, recall_at_k
 
@@ -58,7 +58,7 @@ def abstention(outputs: dict, reference_outputs: dict) -> dict:
 
 def make_judges(judge_model: str) -> list:
     """LLM-judge evaluators. openevals needs a plain chat model, so no fallback wrapper here."""
-    judge = init_chat_model(judge_model, max_retries=8)  # SDK backoff honours 429 retry-after
+    judge = chat_model(judge_model)
     correctness = with_backoff(
         create_llm_as_judge(prompt=CORRECTNESS_PROMPT, judge=judge, feedback_key="correctness")
     )

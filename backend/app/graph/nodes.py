@@ -8,6 +8,7 @@ import json
 
 from langchain_core.documents import Document
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableConfig
 from langgraph.runtime import Runtime
 
 from app.core.schemas import UserContext
@@ -21,8 +22,14 @@ def _last_text(out: dict) -> str:
 
 
 def make_researcher_node(agent):
-    def researcher(state: ResearchState, runtime: Runtime[UserContext]) -> dict:
-        out = agent.invoke({"messages": [HumanMessage(state["question"])]}, context=runtime.context)
+    def researcher(
+        state: ResearchState, runtime: Runtime[UserContext], config: RunnableConfig
+    ) -> dict:
+        out = agent.invoke(
+            {"messages": [HumanMessage(state["question"])]},
+            config=config,
+            context=runtime.context,
+        )
         report = out.get("structured_response")
         if report is None:  # stopped early (budget, call limit): pass its last message on
             return {"findings": [], "messages": [AIMessage(_last_text(out), name="researcher")]}
@@ -41,13 +48,17 @@ def make_researcher_node(agent):
 
 
 def make_analyst_node(agent):
-    def analyst(state: ResearchState, runtime: Runtime[UserContext]) -> dict:
+    def analyst(
+        state: ResearchState, runtime: Runtime[UserContext], config: RunnableConfig
+    ) -> dict:
         prompt = (
             f"Question: {state['question']}\n\n<findings>\n"
             f"{json.dumps(state.get('findings') or [], indent=1)}\n</findings>"
         )
         text = _last_text(
-            agent.invoke({"messages": [HumanMessage(prompt)]}, context=runtime.context)
+            agent.invoke(
+                {"messages": [HumanMessage(prompt)]}, config=config, context=runtime.context
+            )
         )
         return {"analysis": text, "messages": [AIMessage(text, name="analyst")]}
 
@@ -55,7 +66,7 @@ def make_analyst_node(agent):
 
 
 def make_writer_node(agent):
-    def writer(state: ResearchState, runtime: Runtime[UserContext]) -> dict:
+    def writer(state: ResearchState, runtime: Runtime[UserContext], config: RunnableConfig) -> dict:
         findings = state.get("findings") or []
         prompt = (
             f"Question: {state['question']}\n\n<findings>\n{json.dumps(findings, indent=1)}\n"
@@ -66,7 +77,9 @@ def make_writer_node(agent):
             prompt += f"\n\n<researcher_summary>\n{notes}\n</researcher_summary>"
         if runtime.store and (prefs := get_prefs(runtime.store, runtime.context.user_id)):
             prompt += f"\n\n<preferences>\n{prefs}\n</preferences>"
-        out = agent.invoke({"messages": [HumanMessage(prompt)]}, context=runtime.context)
+        out = agent.invoke(
+            {"messages": [HumanMessage(prompt)]}, config=config, context=runtime.context
+        )
         report = out.get("structured_response")
         if report is None:
             return {"messages": [AIMessage(_last_text(out), name="writer")]}

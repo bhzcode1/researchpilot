@@ -33,6 +33,7 @@ def test_chat_streams_steps_then_report():
     ev = events(client.post("/chat", json={**IDS, "message": "hi"}))
     names = [e for e, _ in ev]
     assert names[0] == "run" and names[-1] == "done"
+    assert "token" in names
     assert ("step", {"node": "supervisor", "next": "writer"}) in ev
     assert ev[-1][1]["report"]["summary"] == REPORT["summary"]
 

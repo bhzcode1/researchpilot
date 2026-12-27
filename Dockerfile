@@ -1,7 +1,6 @@
 # ResearchPilot MVP: Streamlit UI + backend in one image (Hugging Face Docker Space, port 7860).
-# Postgres (pgvector) and Redis are external: set DATABASE_URL, REDIS_URL and the API keys
-# (GROQ_API_KEY, GOOGLE_API_KEY, TAVILY_API_KEY, LANGSMITH_API_KEY) plus LARGE_MODEL,
-# SMALL_MODEL, BACKUP_MODEL as Space secrets/variables.
+# Postgres (pgvector) and Redis are external: set DATABASE_URL, REDIS_URL, TAVILY_API_KEY,
+# LANGSMITH_API_KEY, OLLAMA_BASE_URL and OLLAMA_MODEL as Space secrets/variables.
 FROM python:3.14-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv

@@ -1,5 +1,4 @@
-"""Retry judge calls on transient errors: ChatNVIDIA raises 429s without retrying, and Groq
-qwen sometimes emits a malformed tool call (400 tool_use_failed) that a retry fixes."""
+"""Retry judge calls on transient request errors."""
 
 import time
 

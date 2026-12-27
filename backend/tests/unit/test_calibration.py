@@ -84,7 +84,7 @@ def test_score_offline(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "LABELS", labels)
     monkeypatch.setattr(cal, "CACHE", tmp_path / "cache.jsonl")
     monkeypatch.setattr(cal, "HERE", tmp_path)
-    monkeypatch.setattr(cal, "init_chat_model", lambda *a, **k: None)
+    monkeypatch.setattr(cal, "chat_model", lambda *a, **k: None)
     monkeypatch.setattr(cal, "create_llm_as_judge", fake_judge)
 
     cal.score("fake:judge", ["base", "rubric"], "test")

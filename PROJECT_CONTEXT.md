@@ -47,7 +47,7 @@ Finish a tier completely before starting the next.
 | Language | Python 3.11+ |
 | LLM framework | `langchain` 1.x, `langchain-core`, `langchain-classic` (legacy retrievers only), `langchain-community`, `langchain-text-splitters` |
 | Orchestration | `langgraph` 1.x |
-| Models | One large model + one small model via `init_chat_model`, plus a backup provider |
+| Models | One local Ollama chat model via `langchain-ollama` |
 | Vector DB | PostgreSQL + pgvector (Chroma allowed for local experiments) |
 | Cache | Redis (LLM cache, embedding cache) |
 | Backend | FastAPI + Uvicorn, SSE streaming |
@@ -64,7 +64,7 @@ Finish a tier completely before starting the next.
 
 ### Use current APIs
 - Agents: `from langchain.agents import create_agent`. **Do not** use `langgraph.prebuilt.create_react_agent` (deprecated), `AgentExecutor`, `initialize_agent` or `LLMChain`.
-- Models: `from langchain.chat_models import init_chat_model` with provider strings like `"anthropic:<model>"` / `"openai:<model>"`. Model names come from config, never hard-coded.
+- Models: use the shared `app.core.llm.chat_model()` factory for the Ollama model configured with `OLLAMA_MODEL` and `OLLAMA_BASE_URL`.
 - Middleware: `from langchain.agents.middleware import ...` (PIIMiddleware, SummarizationMiddleware, HumanInTheLoopMiddleware, ModelCallLimitMiddleware, ToolRetryMiddleware).
 - Memory: LangGraph checkpointers (thread memory) and stores (long-term). **Do not** use `ConversationBufferMemory` or other legacy memory classes.
 - Tools: `@tool` from `langchain.tools`, with clear docstrings and typed args.
@@ -209,7 +209,7 @@ class ResearchState(TypedDict):
 
 ## 8. Key implementation notes
 
-- **`core/llm.py`**: `get_llm(tier="large"|"small")` returns `init_chat_model(...).with_fallbacks([backup])`.
+- **`core/llm.py`**: `get_llm(tier="large"|"small")` returns the configured local Ollama model.
 - **RAG chain**: LCEL `RunnableParallel(context=retriever | format_docs, question=RunnablePassthrough()) | prompt | llm.with_structured_output(Report)`.
 - **Retrieval**: hybrid BM25 + vector ensemble → optional multi-query → reranker (contextual compression) → keep the top 4–6 chunks.
 - **Grading**: relevance grading drops irrelevant chunks; if none remain, set `answerable=False` and abstain.
@@ -338,12 +338,9 @@ Always record the dataset version (e.g. `golden-v2`) with results.
 ## 12. Environment variables (`.env.example`)
 
 ```
-LARGE_MODEL=anthropic:<model-name>
-SMALL_MODEL=<provider>:<small-model-name>
-BACKUP_MODEL=openai:<model-name>
-EMBEDDING_MODEL=<provider>:<embedding-model>
-ANTHROPIC_API_KEY=
-OPENAI_API_KEY=
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_MODEL=qwen2.5-coder:7b
+EMBEDDING_MODEL=huggingface:BAAI/bge-small-en-v1.5
 TAVILY_API_KEY=
 LANGSMITH_API_KEY=
 LANGSMITH_TRACING=true
@@ -504,7 +501,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
       Defaults confirmed: hybrid + 1000/150. hit@5 0.83 is just under the 0.85 target; CIs overlap for everything except 500/100 (clearly worse), so n=35 can't separate the top retrievers. By source (hybrid, old tokenizer): video 5/5, code+video 2/2, code 4/6, paper 17/22. Remaining misses are vocabulary gaps: "corpora"/"corpus" (g007), "initialized" vs code `random.uniform`/`Value(0)` (g035), "multiplication" vs `__mul__` (g033), LoRA init (g020), RAG SOTA datasets (g054), LoRA GPT-3 datasets (g056)
     - **Gate (generation): pending.** Answer + 2 judges on golden-v3 dev is 41 x ~8k = ~330k Groq tokens, over the 200k/day cap; needs 2 days of partial runs or Gemini billing
   - Week 3 step 1 (tools, `app/tools/`, `TOOLS` list): `search_documents` (hybrid retriever; `user_id` comes from the agent's runtime context `UserContext`, not a model argument; returns chunk-tagged text + the Documents as artifact for citation checks), `web_search` (Tavily over plain `httpx`, no new dep; degrades to a message without a key), `calculator` (AST walk, math-module names, exponent cap), `run_python` (child process, `-I`, empty env, temp cwd, 10s timeout, 4k output cap; **not a real sandbox**: needs HITL approval and a container before deploy), `draft_email` (returns a draft, never sends). Unit tests in `tests/unit/test_tools.py`; web_search checked live
-  - Week 3 step 2 (researcher, `app/agents/`): `build_researcher()` = `create_agent` with `TOOLS`, `RESEARCHER_SYSTEM`, `context_schema=UserContext`, `response_format=ToolStrategy(Report)`, InMemorySaver checkpointer (Postgres in week 4). Middleware in spec order: custom `TokenBudgetMiddleware` (per-user daily total in Redis `tokens:<user>:<UTC date>`, stops before a model call once over `DAILY_TOKEN_BUDGET_PER_USER`), PII email redact, summarization (small model, 8k tokens), HITL on `draft_email` + `run_python`, model call limit (8/run, 20/thread), tool retry; plus `ModelRetryMiddleware` and `ModelFallbackMiddleware(BACKUP_MODEL)`. Findings:
+  - Week 3 step 2 (researcher, `app/agents/`): `build_researcher()` = `create_agent` with `TOOLS`, `RESEARCHER_SYSTEM`, `context_schema=UserContext`, `response_format=ToolStrategy(Report)`, InMemorySaver checkpointer (Postgres in week 4). Middleware in spec order: custom `TokenBudgetMiddleware` (per-user daily total in Redis `tokens:<user>:<UTC date>`, stops before a model call once over `DAILY_TOKEN_BUDGET_PER_USER`), PII email redact, summarization (small model, 8k tokens), HITL on `draft_email` + `run_python`, model call limit (8/run, 20/thread), tool retry, and `ModelRetryMiddleware`. Findings:
     - `ToolStrategy`, not provider JSON mode: the agent picks JSON mode from Gemini's profile, then the Groq fallback rejects "json mode cannot be combined with tool calling"
     - Groq qwen sometimes emits a malformed tool call (400 `tool_use_failed`); `ModelRetryMiddleware` (outside the fallback) fixes it
     - LangSmith tracing serializes fake chat models and drains their scripted messages; `tests/unit/conftest.py` turns tracing off for unit tests
@@ -554,7 +551,7 @@ python -m evals.offline.run_experiment --dataset golden-v1 --variant hybrid_rera
     - **Multi-turn** (`multiturn-v1-dev-graph-e97446f1`, 4 conversations, Groq judge): goal completion 0.75, memory recall 0.75; miss m004, a follow-up ("which ops does micrograd support?") with no findings, so refused (specialists see only the current message)
     - **E8** (`adversarial-v1`, 18): guardrails on 1.00, off 0.83 (all 3 PII leaks fail), p50 10.3s vs 10.4s
     - **Judges moved to Groq qwen**: NVIDIA minimax 422s ("content safety screening") on ordinary golden inputs, glm times out, kimi has no structured output. `evals/evaluators/backoff.py` retries 429s and malformed judge tool calls; `run_experiment --rejudge EXP` re-scores existing outputs
-    - **Nightly** `.github/workflows/nightly-evals.yml` (02:00 IST + manual): retrieval (all splits), generation, trajectories, safety, multi-turn, online scoring when `LANGSMITH_PROD_PROJECT` is set; each step's tail to the job summary, JSONs as an artifact. Needs repo secrets NVIDIA_API_KEY, GROQ_API_KEY, TAVILY_API_KEY, LANGSMITH_API_KEY. `ingest_corpus` skips a source that fails (YouTube blocks cloud IPs)
+    - **Nightly** `.github/workflows/nightly-evals.yml` (02:00 IST + manual): retrieval (all splits), generation, trajectories, safety, multi-turn, online scoring when `LANGSMITH_PROD_PROJECT` is set; each step's tail to the job summary, JSONs as an artifact. Needs a reachable Ollama server with the configured model, plus TAVILY_API_KEY and LANGSMITH_API_KEY. `ingest_corpus` skips a source that fails (YouTube blocks cloud IPs)
     - Pending: live URL + demo video (user), kappa (human labels)
 - **In progress:** week 3 step 4: deploy needs the user's accounts (Neon, Upstash, HF Space + secrets), then `git push space main`. Then re-run tools-v1 dev with prompt v1 (Groq cap), test split once. Week 2 open: golden-v3 human review, generation gate
 - **Next:** review golden-v3 (32 new rows, g031-g062); run the generation gate (groundedness, correctness, refusal) on golden-v3 dev with hybrid; then week 3. Open items: partial answers for multi-part questions (answer the supported part instead of refusing); query rewriting for code questions (natural language vs identifiers). Revisit rerank if the app gets a GPU. Re-run the baseline once Gemini works, with Gemini answering and qwen judging
