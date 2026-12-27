@@ -1,298 +1,568 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { AmbientBackdrop } from "../components/AmbientBackdrop";
+import { ApprovalCheckpoint } from "../components/ApprovalCheckpoint";
+import {
+  BrandMark,
+  IconArrowUpRight,
+  IconBookOpen,
+  IconGitBranch,
+  IconPanelRight,
+  IconSidebarLeft,
+  IconSparkle,
+} from "../components/Icons";
+import { InvestigationRail } from "../components/InvestigationRail";
+import { MessageStream } from "../components/MessageStream";
+import { PromptComposer } from "../components/PromptComposer";
+import { Sidebar } from "../components/Sidebar";
 import { errorText, streamPost } from "../lib/sse";
+import {
+  detectSourceKind,
+  formatSourceLabel,
+  type Action,
+  type Citation,
+  type Msg,
+  type SourceItem,
+  type ThemeMode,
+  type ThreadSummary,
+  type TraceEvent,
+} from "../lib/types";
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
+const MAX_PDF_BYTES = 20 * 1_000_000;
 
-type Citation = { source: string; page: number | null; chunk_id: string; quote: string };
-type Report = {
-  title: string;
-  summary: string;
-  findings: { claim: string; citations: Citation[] }[];
-  comparison_table_markdown: string | null;
-  answerable: boolean;
-  confidence: number;
-};
-type Action = { name: string; args: Record<string, unknown>; description?: string };
-type Msg = {
-  role: "user" | "assistant";
-  text?: string;
-  report?: Report;
-  runId?: string;
-  steps?: string[];
-};
-
-// shortcut: no login; the browser keeps a random user id (its documents stay private to it).
-// Matches the backend's no-auth shortcut; replace both with real auth before a public launch.
-function userId(): string {
+function getOrCreateUserId(): string {
   let id = localStorage.getItem("rp-user");
-  if (!id) localStorage.setItem("rp-user", (id = `web-${crypto.randomUUID()}`));
+  if (!id) {
+    id = `web-${crypto.randomUUID()}`;
+    localStorage.setItem("rp-user", id);
+  }
   return id;
 }
 
+const STARTERS = [
+  {
+    title: "Compare theses",
+    prompt: "Compare the key bull and bear arguments across my uploaded sources",
+  },
+  {
+    title: "Financial summary",
+    prompt: "Summarize the revenue drivers, margins, and primary risks with exact citations",
+  },
+  {
+    title: "Executive memo",
+    prompt: "Draft a concise investment memo highlighting the strongest evidence and open questions",
+  },
+  {
+    title: "Plain English",
+    prompt: "Explain the most important findings in these documents in plain language",
+  },
+];
+
 export default function Home() {
   const [user, setUser] = useState("");
-  const [thread, setThread] = useState("");
+  const [threadId, setThreadId] = useState("");
+  const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
-  const [steps, setSteps] = useState<string[]>([]);
-  const [live, setLive] = useState("");
+  const [sources, setSources] = useState<SourceItem[]>([]);
+  const [trail, setTrail] = useState<TraceEvent[]>([]);
+  const [liveText, setLiveText] = useState("");
   const [pending, setPending] = useState<Action[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [input, setInput] = useState("");
-  const end = useRef<HTMLDivElement>(null);
+  const [citation, setCitation] = useState<Citation | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [railOpen, setRailOpen] = useState(false);
+  const [railTab, setRailTab] = useState<"evidence" | "trace">("evidence");
+  const [theme, setTheme] = useState<ThemeMode>("light");
+
+  const abortRef = useRef<AbortController | null>(null);
+  const scrollEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setUser(userId()); // localStorage exists only in the browser, not during prerender
-    setThread(crypto.randomUUID());
-  }, []);
-  useEffect(() => end.current?.scrollIntoView({ behavior: "smooth" }), [msgs, steps, pending]);
+    setUser(getOrCreateUserId());
+    setThreadId(crypto.randomUUID());
 
-  const add = (m: Msg) => setMsgs((all) => [...all, m]);
-
-  async function run(path: string, body: object) {
-    setBusy(true);
-    setLive("");
-    const trace: string[] = [];
-    setSteps(trace);
-    let runId: string | undefined;
-    try {
-      for await (const { event, data } of streamPost(API + path, body)) {
-        if (event === "run") runId = data.run_id;
-        else if (event === "step") {
-          trace.push(data.node === "supervisor" ? `supervisor → ${data.next}` : `${data.node} done`);
-          setSteps([...trace]);
-        } else if (event === "token") setLive((t) => (t + data.text).slice(-500));
-        else if (event === "approval") setPending(data.actions);
-        else if (event === "done")
-          add({ role: "assistant", report: data.report ?? undefined, text: data.message, runId, steps: trace });
-        else if (event === "error") add({ role: "assistant", text: `Something went wrong: ${data.detail}` });
-      }
-    } catch (e) {
-      add({ role: "assistant", text: `Something went wrong: ${(e as Error).message}` });
-    } finally {
-      setBusy(false);
-      setSteps([]);
-      setLive("");
+    const savedTheme = localStorage.getItem("rp-theme");
+    if (savedTheme === "dark" || savedTheme === "light") {
+      setTheme(savedTheme);
+      document.documentElement.setAttribute("data-theme", savedTheme);
     }
-  }
 
-  function ask(e: React.FormEvent) {
-    e.preventDefault();
-    const q = input.trim();
-    if (!q || busy) return;
-    setInput("");
-    add({ role: "user", text: q });
-    run("/chat", { user_id: user, thread_id: thread, message: q });
-  }
+    if (window.innerWidth < 1024) {
+      setSidebarOpen(false);
+    }
+  }, []);
 
-  function decide(decision: "approve" | "reject") {
-    const actions = pending!;
-    setPending(null);
-    run("/approve", { user_id: user, thread_id: thread, decisions: actions.map(() => decision) });
-  }
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", theme);
+    localStorage.setItem("rp-theme", theme);
+  }, [theme]);
 
-  return (
-    <div className="shell">
-      <Sources user={user} onNew={() => { setThread(crypto.randomUUID()); setMsgs([]); setPending(null); }} />
-      <main>
-        <h1>🔎 ResearchPilot</h1>
-        {msgs.map((m, i) => (
-          <div key={i} className={`msg ${m.role}`}>
-            {m.report ? <ReportView r={m.report} /> : <p className="text">{m.text}</p>}
-            {m.steps && m.steps.length > 0 && (
-              <details>
-                <summary>{m.steps.length} steps</summary>
-                <ol>{m.steps.map((s, j) => <li key={j}>{s}</li>)}</ol>
-              </details>
-            )}
-            {m.runId && <Feedback runId={m.runId} />}
-          </div>
-        ))}
-        {busy && (
-          <div className="msg assistant live" aria-live="polite">
-            <ol>{steps.map((s, j) => <li key={j}>{s}</li>)}<li>working…</li></ol>
-            {live && <p className="stream">{live}</p>}
-          </div>
-        )}
-        <div ref={end} />
-        <form className="ask" onSubmit={ask}>
-          <input
-            aria-label="Question"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Ask about your sources…"
-            maxLength={4000}
-            disabled={!user}
-          />
-          <button disabled={busy || !input.trim()}>Ask</button>
-        </form>
-      </main>
-      {pending && <ApprovalModal actions={pending} onDecide={decide} />}
-    </div>
+  useEffect(() => {
+    scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [msgs, trail.length, busy, pending]);
+
+  const syncThread = useCallback(
+    (id: string, nextMsgs: Msg[]) => {
+      if (nextMsgs.length === 0) return;
+      const firstUser = nextMsgs.find((m) => m.role === "user")?.text ?? "Untitled inquiry";
+      const title = firstUser.length > 44 ? `${firstUser.slice(0, 44)}…` : firstUser;
+      setThreads((prev) => {
+        const filtered = prev.filter((t) => t.id !== id);
+        return [{ id, title, updatedAt: Date.now(), msgs: nextMsgs }, ...filtered].slice(0, 20);
+      });
+    },
+    []
   );
-}
 
-function Sources({ user, onNew }: { user: string; onNew: () => void }) {
-  const [url, setUrl] = useState("");
-  const [items, setItems] = useState<string[]>([]);
-  const [status, setStatus] = useState("");
+  const appendMsg = useCallback(
+    (msg: Msg, targetThread: string) => {
+      setMsgs((prev) => {
+        const next = [...prev, msg];
+        syncThread(targetThread, next);
+        return next;
+      });
+    },
+    [syncThread]
+  );
 
-  async function ingest(form: FormData, label: string) {
+  async function ingest(form: FormData, source: string) {
+    if (!user) return;
+    const itemId = crypto.randomUUID();
+    const label = formatSourceLabel(source);
+    const kind = detectSourceKind(source);
+
+    setSources((prev) => [
+      {
+        id: itemId,
+        source,
+        label,
+        kind,
+        chunks: null,
+        status: "adding",
+        addedAt: Date.now(),
+      },
+      ...prev,
+    ]);
+
     form.append("user_id", user);
-    setStatus(`Ingesting ${label}…`);
     try {
       const res = await fetch(`${API}/ingest`, { method: "POST", body: form });
       if (!res.ok) throw new Error(await errorText(res));
-      const r = await res.json();
-      setItems((all) => [...all, `${r.source} (${r.chunks} chunks)`]);
-      setStatus("");
+      const data = await res.json();
+      setSources((prev) =>
+        prev.map((s) =>
+          s.id === itemId
+            ? {
+                ...s,
+                source: data.source ?? source,
+                label: formatSourceLabel(data.source ?? source),
+                chunks: data.chunks ?? 0,
+                status: "ready",
+              }
+            : s
+        )
+      );
     } catch (e) {
-      setStatus(`Could not ingest ${label}: ${(e as Error).message}`);
+      setSources((prev) =>
+        prev.map((s) =>
+          s.id === itemId
+            ? { ...s, status: "error", error: (e as Error).message }
+            : s
+        )
+      );
     }
   }
 
-  return (
-    <aside>
-      <h2>Sources</h2>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          const f = new FormData();
-          f.append("url", url.trim());
-          ingest(f, url.trim());
-          setUrl("");
-        }}
-      >
-        <input
-          aria-label="Source URL"
-          value={url}
-          onChange={(e) => setUrl(e.target.value)}
-          placeholder="PDF, web page, GitHub or YouTube URL"
-        />
-        <button disabled={!url.trim() || !user}>Add URL</button>
-      </form>
-      <label className="upload">
-        …or upload a PDF (max 20 MB)
-        <input
-          type="file"
-          accept="application/pdf"
-          disabled={!user}
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            e.target.value = "";
-            if (!file) return;
-            const f = new FormData();
-            f.append("file", file);
-            ingest(f, file.name);
-          }}
-        />
-      </label>
-      {status && <p role="status">{status}</p>}
-      <ul>{items.map((s, i) => <li key={i}>{s}</li>)}</ul>
-      <button onClick={onNew}>New conversation</button>
-    </aside>
-  );
-}
-
-function ReportView({ r }: { r: Report }) {
-  return (
-    <div>
-      <h3>{r.title}</h3>
-      <p>{r.summary}</p>
-      <ul>
-        {r.findings.map((f, i) => (
-          <li key={i}>
-            {f.claim}
-            {f.citations.map((c) => (
-              <blockquote key={c.chunk_id + c.quote}>
-                “{c.quote}” —{" "}
-                {c.source.startsWith("http") ? (
-                  <a href={c.source} target="_blank" rel="noreferrer">{c.source}</a>
-                ) : (
-                  c.source.split(/[\\/]/).pop() // uploaded PDFs: a server path, show the name
-                )}
-                {c.page ? `, p. ${c.page}` : ""}
-              </blockquote>
-            ))}
-          </li>
-        ))}
-      </ul>
-      {r.comparison_table_markdown && <Table md={r.comparison_table_markdown} />}
-      <p className="meta">
-        confidence {Math.round(r.confidence * 100)}%{r.answerable ? "" : " · not answerable from your sources"}
-      </p>
-    </div>
-  );
-}
-
-/** A GitHub-style pipe table; the writer emits nothing fancier. */
-function Table({ md }: { md: string }) {
-  const rows = md
-    .trim()
-    .split("\n")
-    .filter((l) => !/^[\s|:-]+$/.test(l)) // the |---|---| separator
-    .map((l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()));
-  const [head, ...body] = rows;
-  return (
-    <table>
-      <thead><tr>{head?.map((c, i) => <th key={i}>{c}</th>)}</tr></thead>
-      <tbody>{body.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody>
-    </table>
-  );
-}
-
-function Feedback({ runId }: { runId: string }) {
-  const [score, setScore] = useState<0 | 1 | null>(null);
-  const [comment, setComment] = useState("");
-  const [state, setState] = useState<"" | "sent" | string>("");
-
-  if (state === "sent") return <p className="meta">Thanks for the feedback</p>;
-  async function send() {
-    const res = await fetch(`${API}/feedback`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ run_id: runId, score, comment: comment || null }),
-    }).catch((e) => e as Error);
-    setState(res instanceof Response && res.ok ? "sent" : `Feedback not saved: ${res instanceof Response ? await errorText(res) : res.message}`);
+  function handleIngestUrl(url: string) {
+    if (!/^https?:\/\//i.test(url)) {
+      const id = crypto.randomUUID();
+      setSources((prev) => [
+        {
+          id,
+          source: url,
+          label: url,
+          kind: "web",
+          chunks: null,
+          status: "error",
+          error: "URL must start with http:// or https://",
+          addedAt: Date.now(),
+        },
+        ...prev,
+      ]);
+      return;
+    }
+    const form = new FormData();
+    form.append("url", url);
+    void ingest(form, url);
   }
-  return (
-    <div className="feedback">
-      <button aria-label="Good answer" aria-pressed={score === 1} onClick={() => setScore(1)}>👍</button>
-      <button aria-label="Bad answer" aria-pressed={score === 0} onClick={() => setScore(0)}>👎</button>
-      {score !== null && (
-        <>
-          <input
-            aria-label="Feedback comment"
-            value={comment}
-            onChange={(e) => setComment(e.target.value)}
-            placeholder="What was right or wrong? (optional)"
-            maxLength={2000}
-          />
-          <button onClick={send}>Send</button>
-        </>
-      )}
-      {state && <span className="meta">{state}</span>}
-    </div>
-  );
-}
 
-function ApprovalModal({ actions, onDecide }: { actions: Action[]; onDecide: (d: "approve" | "reject") => void }) {
+  function handleIngestFile(file: File) {
+    if (!file.name.toLowerCase().endsWith(".pdf")) {
+      const id = crypto.randomUUID();
+      setSources((prev) => [
+        {
+          id,
+          source: file.name,
+          label: file.name,
+          kind: "pdf",
+          chunks: null,
+          status: "error",
+          error: "Only PDF files are supported",
+          addedAt: Date.now(),
+        },
+        ...prev,
+      ]);
+      return;
+    }
+    if (file.size > MAX_PDF_BYTES) {
+      const id = crypto.randomUUID();
+      setSources((prev) => [
+        {
+          id,
+          source: file.name,
+          label: file.name,
+          kind: "pdf",
+          chunks: null,
+          status: "error",
+          error: "PDF exceeds the 20 MB limit",
+          addedAt: Date.now(),
+        },
+        ...prev,
+      ]);
+      return;
+    }
+    const form = new FormData();
+    form.append("file", file);
+    void ingest(form, file.name);
+  }
+
+  async function runStream(path: string, body: object, activeThread: string) {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    setBusy(true);
+    setLiveText("");
+    const events: TraceEvent[] = [];
+    setTrail([]);
+    setRailTab("trace");
+    if (window.innerWidth >= 1220) {
+      setRailOpen(true);
+    }
+
+    let runId: string | undefined;
+    try {
+      for await (const { event, data } of streamPost(API + path, body, controller.signal)) {
+        if (event === "run") {
+          runId = data.run_id;
+        } else if (event === "step") {
+          events.push({ node: data.node, next: data.next });
+          setTrail([...events]);
+        } else if (event === "token") {
+          setLiveText((prev) => (prev + data.text).slice(-600));
+        } else if (event === "approval") {
+          setPending(data.actions);
+        } else if (event === "done") {
+          appendMsg(
+            {
+              id: crypto.randomUUID(),
+              role: "assistant",
+              report: data.report ?? undefined,
+              text: data.message,
+              runId,
+              steps: [...events],
+              timestamp: Date.now(),
+            },
+            activeThread
+          );
+          if (data.report?.findings?.length) {
+            setRailTab("evidence");
+          }
+        } else if (event === "error") {
+          appendMsg(
+            {
+              id: crypto.randomUUID(),
+              role: "assistant",
+              text: `Something went wrong: ${data.detail}`,
+              timestamp: Date.now(),
+            },
+            activeThread
+          );
+        }
+      }
+    } catch (e) {
+      if ((e as Error).name === "AbortError") {
+        appendMsg(
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            text: "Streaming stopped by user.",
+            steps: [...events],
+            timestamp: Date.now(),
+          },
+          activeThread
+        );
+      } else {
+        appendMsg(
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            text: `Connection error: ${(e as Error).message}`,
+            timestamp: Date.now(),
+          },
+          activeThread
+        );
+      }
+    } finally {
+      setBusy(false);
+      setLiveText("");
+      abortRef.current = null;
+    }
+  }
+
+  function submitPrompt() {
+    const q = input.trim();
+    if (!q || busy || !user) return;
+    setInput("");
+    setCitation(null);
+    const currentThread = threadId;
+    appendMsg(
+      { id: crypto.randomUUID(), role: "user", text: q, timestamp: Date.now() },
+      currentThread
+    );
+    void runStream("/chat", { user_id: user, thread_id: currentThread, message: q }, currentThread);
+  }
+
+  function handleStop() {
+    abortRef.current?.abort();
+  }
+
+  function handleDecide(decision: "approve" | "reject") {
+    if (!pending) return;
+    const actions = pending;
+    setPending(null);
+    void runStream(
+      "/approve",
+      {
+        user_id: user,
+        thread_id: threadId,
+        decisions: actions.map(() => decision),
+      },
+      threadId
+    );
+  }
+
+  function startNewThread() {
+    abortRef.current?.abort();
+    setThreadId(crypto.randomUUID());
+    setMsgs([]);
+    setTrail([]);
+    setPending(null);
+    setCitation(null);
+    setLiveText("");
+    setBusy(false);
+    if (window.innerWidth < 1024) setSidebarOpen(false);
+  }
+
+  function selectThread(id: string) {
+    const found = threads.find((t) => t.id === id);
+    if (!found) return;
+    abortRef.current?.abort();
+    setThreadId(found.id);
+    setMsgs(found.msgs);
+    setTrail([]);
+    setPending(null);
+    setCitation(null);
+    setBusy(false);
+    if (window.innerWidth < 1024) setSidebarOpen(false);
+  }
+
+  function openCitation(c: Citation) {
+    setCitation(c);
+    setRailTab("evidence");
+    setRailOpen(true);
+  }
+
+  const latestReport = [...msgs].reverse().find((m) => m.report)?.report;
+  const readySources = sources.filter((s) => s.status === "ready").length;
+
   return (
-    <div className="overlay">
-      <div role="dialog" aria-modal="true" aria-labelledby="approve-title" className="modal">
-        <h2 id="approve-title">The assistant wants to run {actions.length > 1 ? "these tools" : "this tool"}</h2>
-        {actions.map((a, i) => (
-          <div key={i}>
-            <strong>{a.name}</strong>
-            <pre>{JSON.stringify(a.args, null, 2)}</pre>
+    <div
+      className={`app-shell ${sidebarOpen ? "has-sidebar" : "no-sidebar"} ${railOpen ? "has-rail" : "no-rail"}`}
+    >
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        user={user}
+        sources={sources}
+        onIngestUrl={handleIngestUrl}
+        onIngestFile={handleIngestFile}
+        onRemoveSource={(id) => setSources((prev) => prev.filter((s) => s.id !== id))}
+        threads={threads}
+        activeThreadId={threadId}
+        onSelectThread={selectThread}
+        onNewThread={startNewThread}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+      />
+
+      <div className="main-column">
+        <header className="topbar">
+          <div className="topbar-left">
+            {!sidebarOpen && (
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Open sidebar"
+                title="Open sidebar"
+              >
+                <IconSidebarLeft size={16} />
+              </button>
+            )}
+            {!sidebarOpen && (
+              <div className="topbar-brand">
+                <BrandMark size={16} />
+                <span>ResearchPilot</span>
+              </div>
+            )}
+            <span className="topbar-context">
+              {readySources > 0
+                ? `${readySources} indexed ${readySources === 1 ? "source" : "sources"}`
+                : "Investment Research Workspace"}
+            </span>
           </div>
-        ))}
-        <div className="row">
-          <button autoFocus onClick={() => onDecide("reject")}>Reject</button>
-          <button className="primary" onClick={() => onDecide("approve")}>Approve</button>
-        </div>
+
+          <div className="topbar-right">
+            <button
+              type="button"
+              className={`topbar-pill-btn ${railOpen && railTab === "trace" ? "is-active" : ""}`}
+              onClick={() => {
+                if (railOpen && railTab === "trace") {
+                  setRailOpen(false);
+                } else {
+                  setRailTab("trace");
+                  setRailOpen(true);
+                }
+              }}
+            >
+              <IconGitBranch size={13} />
+              <span>Trace</span>
+              {busy && <span className="rail-live-dot" />}
+            </button>
+            <button
+              type="button"
+              className={`topbar-pill-btn ${railOpen && railTab === "evidence" ? "is-active" : ""}`}
+              onClick={() => {
+                if (railOpen && railTab === "evidence") {
+                  setRailOpen(false);
+                } else {
+                  setRailTab("evidence");
+                  setRailOpen(true);
+                }
+              }}
+              aria-label="Toggle citation inspector"
+            >
+              <IconBookOpen size={13} />
+              <span>Sources</span>
+            </button>
+            <button
+              type="button"
+              className="icon-btn topbar-rail-icon"
+              onClick={() => setRailOpen((v) => !v)}
+              aria-label="Toggle inspector panel"
+              title="Toggle inspector panel"
+            >
+              <IconPanelRight size={16} />
+            </button>
+          </div>
+        </header>
+
+        <main className="canvas-scroll">
+          {msgs.length === 0 && !busy ? (
+            <section className="welcome-stage">
+              <AmbientBackdrop />
+              <div className="welcome-inner">
+                <div className="welcome-badge">
+                  <IconSparkle size={12} />
+                  <span>Cited Investment Research</span>
+                </div>
+                <h1 className="welcome-headline">
+                  What are we
+                  <br />
+                  <em>investigating</em> today?
+                </h1>
+                <p className="welcome-subtitle">
+                  Upload filings, earnings transcripts, or URLs. Ask complex questions and follow every claim straight back to its source quote.
+                </p>
+
+                <div className="starter-grid">
+                  {STARTERS.map((s) => (
+                    <button
+                      key={s.title}
+                      type="button"
+                      className="starter-card"
+                      onClick={() => setInput(s.prompt)}
+                    >
+                      <div className="starter-card-head">
+                        <strong>{s.title}</strong>
+                        <IconArrowUpRight size={14} className="starter-arrow" />
+                      </div>
+                      <span>{s.prompt}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </section>
+          ) : (
+            <div className="thread-container">
+              <MessageStream
+                msgs={msgs}
+                busy={busy}
+                trail={trail}
+                liveText={liveText}
+                activeCitationId={citation?.chunk_id}
+                apiBase={API}
+                errorText={errorText}
+                onCitation={openCitation}
+                onOpenEvidence={() => {
+                  setRailTab("evidence");
+                  setRailOpen(true);
+                }}
+              />
+              <div ref={scrollEndRef} className="scroll-anchor" />
+            </div>
+          )}
+        </main>
+
+        <PromptComposer
+          value={input}
+          onChange={setInput}
+          onSubmit={submitPrompt}
+          onStop={handleStop}
+          onAttachFile={handleIngestFile}
+          disabled={!user}
+          busy={busy}
+          sourceCount={readySources}
+        />
       </div>
+
+      <InvestigationRail
+        open={railOpen}
+        onClose={() => setRailOpen(false)}
+        tab={railTab}
+        onTabChange={setRailTab}
+        busy={busy}
+        trail={trail}
+        latestReport={latestReport}
+        activeCitation={citation}
+        onSelectCitation={setCitation}
+      />
+
+      {pending && <ApprovalCheckpoint actions={pending} onDecide={handleDecide} />}
     </div>
   );
 }

@@ -18,11 +18,16 @@ export function parseSSE(buf: string): [SSEvent[], string] {
   return [events, rest];
 }
 
-export async function* streamPost(url: string, body: unknown): AsyncGenerator<SSEvent> {
+export async function* streamPost(
+  url: string,
+  body: unknown,
+  signal?: AbortSignal
+): AsyncGenerator<SSEvent> {
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
   if (!res.ok || !res.body) throw new Error(await errorText(res));
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
