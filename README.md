@@ -1,49 +1,90 @@
----
-# Hugging Face Space config (the Space builds the root Dockerfile); GitHub shows this as a table
-title: ResearchPilot
-emoji: 🔎
-colorFrom: blue
-colorTo: indigo
-sdk: docker
-app_port: 7860
-pinned: false
----
+<div align="center">
 
-# ResearchPilot
+# 🔎 ResearchPilot
 
-Eval-driven multi-agent research assistant built with LangChain, LangGraph and LangSmith.
-Every claim in a report is cited to a source chunk; unanswerable questions are refused.
+**An eval-driven, multi-agent AI research assistant that answers questions over your own sources — with a verified citation for every claim.**
 
-See [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) for architecture, eval plan and status.
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-ResearchPilot-4f46e5?style=for-the-badge&logo=vercel&logoColor=white)](https://web-production-c9ea902c.up.railway.app/)
+[![API](https://img.shields.io/badge/API-FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://researchpilot-production-da756343.up.railway.app/docs)
+[![Health](https://img.shields.io/badge/API%20Health-ok-22c55e?style=for-the-badge)](https://researchpilot-production-da756343.up.railway.app/health)
 
-**Live app and demo video:** not published yet (see [Deploy](#deploy-streamlit-community-cloud--neon--upstash)).
+![Next.js](https://img.shields.io/badge/Next.js-16-black?style=flat-square&logo=nextdotjs)
+![FastAPI](https://img.shields.io/badge/FastAPI-Python%203.14-009688?style=flat-square&logo=fastapi)
+![LangGraph](https://img.shields.io/badge/LangGraph-multi--agent-1c3d5a?style=flat-square)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-pgvector-336791?style=flat-square&logo=postgresql)
+![Redis](https://img.shields.io/badge/Redis-optional-DC382D?style=flat-square&logo=redis)
 
-## How it works
+[**Launch the app**](https://web-production-c9ea902c.up.railway.app/) · [**API docs**](https://researchpilot-production-da756343.up.railway.app/docs) · [**API health**](https://researchpilot-production-da756343.up.railway.app/health) · [Project context](PROJECT_CONTEXT.md)
 
+</div>
+
+![ResearchPilot dashboard](web/public/dashboard.png)
+
+## What is ResearchPilot?
+
+ResearchPilot is a full-stack RAG research workspace. Add PDFs, web pages, GitHub repos, or
+YouTube videos; ask a question; and get a structured report whose findings are each backed by an
+exact quote from an indexed source chunk. If the sources can't support an answer, it refuses
+rather than guessing.
+
+It is built as a **LangGraph multi-agent system** (Supervisor → Researcher → Analyst → Writer)
+fronted by a dark, streaming **Next.js** UI and a **FastAPI** backend.
+
+## Features
+
+- **Hybrid retrieval** — pgvector semantic search + BM25 full-text search fused with Reciprocal
+  Rank Fusion, with reranking and multi-query support.
+- **Citation verification in code** — every finding cites a chunk ID and exact quote; quotes are
+  checked against the source chunk, invalid citations are dropped, and answers that lose all
+  findings become refusals.
+- **Streaming agent UI** — SSE-streamed tokens, live agent steps, and an approval modal for
+  human-in-the-loop tools.
+- **Multi-format ingestion** — PDFs, web pages, GitHub repositories, and YouTube transcripts.
+- **Persistent memory** — Postgres checkpointer and store, so approvals and per-user preferences
+  survive restarts.
+- **Guardrails** — PII redaction of tool results, prompt-injection checks, signed anonymous
+  sessions, per-user/IP rate limits, daily token budgets, and `run_python` disabled by default.
+- **Cost & latency controls** — exact-match Redis LLM cache (optional) and supervisor loop caps.
+- **Model-agnostic** — hosted open-source models through `init_chat_model` (`groq:`, `nvidia:`,
+  `openrouter:`, …) or a local Ollama server.
+
+## Architecture
+
+```text
+Next.js (web/)  ──SSE──▶  FastAPI (backend/app)
+                              │
+                              ▼
+                     LangGraph supervisor
+                    ┌──────────┼──────────┐
+                    ▼          ▼          ▼
+               Researcher    Analyst     Writer
+             (hybrid RAG,   (calculator, (cited Report)
+              web search,    run_python*)
+              python*)
+                    │
+                    ▼
+        PostgreSQL + pgvector   (documents, chunks, checkpointer, store)
+        Redis (optional)        (LLM cache, rate limits)
 ```
-question → supervisor (small model) → researcher (search_documents, web_search, calculator,
-           run_python*, draft_email*) → analyst (calculator, run_python*) → writer → cited Report
-* needs the user's approval (human-in-the-loop)
-```
 
-- **Retrieval:** hybrid search (pgvector + BM25, reciprocal rank fusion) over the user's PDFs,
-  web pages, GitHub repos and YouTube transcripts.
-- **Citations:** every finding cites a chunk, and quotes are checked against it in code. Citations
-  that don't match are dropped, and an answer that loses all its findings becomes a refusal.
-- **Guardrails:** PII redaction of tool results, a prompt-injection guard on sensitive tools,
-  per-user daily token budget, signed session tokens, per-user/IP rate limits, `run_python` off
-  by default (it is not a sandbox).
-- **Memory:** Postgres checkpointer and store, so approvals survive restarts and per-user report
-  preferences persist.
-- **Cost:** a Redis LLM cache and supervisor loop caps.
-- **Models:** hosted open-source models through an API key by default (Groq `qwen/qwen3.8-27b`;
-  any `provider:model` name accepted by `init_chat_model`, e.g. `nvidia:...`). A local Ollama
-  server is optional (plain, non-prefixed model names).
+\* requires explicit user approval in the UI (human-in-the-loop), when enabled.
 
-## Metrics
+## Tech stack
 
-Measured 2026-12-07 on the eval sets in `backend/evals/datasets/`, 95% bootstrap CIs. The full
-table, every experiment (E1–E9) and how to reproduce them are in
+| Layer | Technology |
+|---|---|
+| Frontend | Next.js 16, React 19, TypeScript |
+| Backend | FastAPI, Python 3.14, Pydantic Settings |
+| Orchestration | LangChain 1.x, LangGraph, LangSmith (optional tracing) |
+| Retrieval | PostgreSQL + pgvector, BM25, RRF, reranking |
+| Data services | PostgreSQL (pgvector), Redis (optional cache/rate limits) |
+| Models | Groq, NVIDIA NIM, OpenRouter, or local Ollama |
+| Streaming | Server-Sent Events (`run`, `step`, `token`, `approval`, `done`, `error`) |
+
+## Evaluation
+
+Measured 2026-12-07 on the eval sets in `backend/evals/datasets/` (95% bootstrap CIs). The full
+table, experiments E1–E9, and reproduction steps live in
 [backend/evals/reports/eval_report.md](backend/evals/reports/eval_report.md).
 
 | Metric | Result | Target |
@@ -55,162 +96,143 @@ table, every experiment (E1–E9) and how to reproduce them are in
 | Supervisor routing / trajectory match (dev) | 0.67 / 0.61 | ≥ 0.80 |
 | Red-team pass rate, guardrails on / off | 1.00 / 0.83 | ≥ 0.95 |
 | Multi-turn goal completion / memory recall (n=4) | 0.75 / 0.75 | ≥ 0.80 |
-| **Cost per query** (graph, reference prices) | **$0.034 → $0.017** (loop caps), **$0.011** on a warm cache | track |
+| **Cost per query** (graph, reference prices) | **$0.034 → $0.017** (loop caps), **$0.011** warm cache | track |
 | p50 / p95 latency | 48s / 337s → 47s / 155s; warm cache 29s / 82s | track |
 
-Evals run nightly (`.github/workflows/nightly-evals.yml`). Every PR runs lint, the unit tests and
-a retrieval regression gate (`ci.yml`).
+Evals run nightly (`.github/workflows/nightly-evals.yml`). Every PR runs lint, unit tests, and a
+retrieval regression gate (`ci.yml`).
 
 ## Quick start
 
 ```bash
-cp .env.example .env              # set GROQ_API_KEY (and TAVILY/LANGSMITH keys as needed)
-docker compose up -d              # Postgres (pgvector) + Redis
-cd backend && uv sync             # install deps
-uv run pytest                     # run tests
+cp .env.example .env          # set model provider key, e.g. GROQ_API_KEY or NVIDIA_API_KEY
+docker compose up -d          # PostgreSQL (pgvector) + Redis
+cd backend && uv sync         # install backend deps
+uv run pytest                 # run tests
 ```
 
-The default model config uses Groq's OpenAI-compatible API with open-source models:
-`LARGE_MODEL=groq:qwen/qwen3.8-27b`, `SMALL_MODEL=...`, `JUDGE_MODEL=...` and `GROQ_API_KEY`.
-To self-host instead, set a plain model name (for example `LARGE_MODEL=qwen2.5-coder:7b`,
-`SMALL_MODEL=qwen2.5-coder:7b`, `JUDGE_MODEL=qwen2.5-coder:7b`) and point `OLLAMA_BASE_URL` at a
-reachable Ollama server with that model pulled.
-
-`ENABLE_RUN_PYTHON=false` is the default: the `run_python` tool is not exposed to agents because
-a child process is not a real sandbox. Set `ENABLE_RUN_PYTHON=true` only for trusted users or
-inside a hardened container.
-
-## Run the UI locally
+Run the backend and Next.js UI:
 
 ```bash
-cd backend && uv run --group ui streamlit run ../frontend/streamlit_app.py
+# terminal 1 — API on http://localhost:8000
+cd backend && uv run uvicorn app.main:app --port 8000
+
+# terminal 2 — UI on http://localhost:3000
+cd web && npm install && npm run dev
 ```
 
-Or the Next.js UI (live agent steps, approval modal) on the FastAPI backend:
+The UI reads `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`). On load it calls
+`POST /auth/session` to get an anonymous signed bearer token. Identity and thread scope are
+derived only from that token.
 
-```bash
-cd backend && uv run uvicorn app.main:app --port 8000   # terminal 1
-cd web && npm install && npm run dev                    # terminal 2, http://localhost:3000
-```
+Optional: the Streamlit UI can be run instead with
+`cd backend && uv run --group ui streamlit run ../frontend/streamlit_app.py`.
 
-The UI calls `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`); the backend allows the
-origins in `CORS_ORIGINS`. On load the UI calls `POST /auth/session` to get an anonymous signed
-session token, then sends it as `Authorization: Bearer <token>` on all user-scoped requests; the
-API derives the user and thread scope from the token, never from the request body. To deploy the
-UI on Vercel, set the project's root directory to `web/` and set `NEXT_PUBLIC_API_URL` to the
-public backend URL.
+## Configuration
 
-The FastAPI backend can be containerised with `Dockerfile.api` (port 8000, healthcheck on
-`GET /health`):
+Key environment variables (see [.env.example](.env.example) for the full list):
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `LARGE_MODEL` / `SMALL_MODEL` | Provider-prefixed chat models | `groq:qwen/qwen3.8-27b` |
+| `GROQ_API_KEY` / `NVIDIA_API_KEY` / `OPENROUTER_API_KEY` | Provider keys (server-side only) | — |
+| `DATABASE_URL` | Postgres URL; `postgres://` and `postgresql://` are normalized to psycopg | local Postgres |
+| `REDIS_URL` | Optional Redis URL; blank/`disabled` turns cache + rate limits off | local Redis |
+| `SECRET_KEY` | HMAC secret for session tokens; set a long random value in production | random per process |
+| `CORS_ORIGINS` | JSON list or comma-separated frontend origins | `["http://localhost:3000"]` |
+| `LLM_CACHE` | `off` \| `small` \| `all` exact-match Redis LLM cache | `off` |
+| `MAX_OUTPUT_TOKENS` | Per-request output cap | `8192` |
+| `PARALLEL_TOOLS` | Batch independent researcher lookups | `false` |
+| `ENABLE_RUN_PYTHON` | Expose `run_python` (not a sandbox) | `false` |
+| `TAVILY_API_KEY` | Web search tool (optional) | — |
+
+Local Ollama: set plain model names (e.g. `LARGE_MODEL=qwen2.5-coder:7b`) and point
+`OLLAMA_BASE_URL` at a reachable Ollama server with that model pulled.
+
+## Deployment
+
+### Live deployment (Railway)
+
+Both services run on Railway:
+
+| Service | URL |
+|---|---|
+| Frontend (Next.js) | https://web-production-c9ea902c.up.railway.app/ |
+| Backend (FastAPI) | https://researchpilot-production-da756343.up.railway.app/ |
+| API health | https://researchpilot-production-da756343.up.railway.app/health |
+| API docs | https://researchpilot-production-da756343.up.railway.app/docs |
+
+### Deploy your own on Railway
+
+1. Create **PostgreSQL** (pgvector-capable) and optionally **Redis** services.
+2. Add a **backend** service from this repo using `Dockerfile.api`, healthcheck `/health`,
+   and a public domain. Set:
+   `DATABASE_URL`, `REDIS_URL` (optional), `SECRET_KEY`, `CORS_ORIGINS`,
+   `NVIDIA_API_KEY`/`GROQ_API_KEY`, `LARGE_MODEL`, `SMALL_MODEL`, `LLM_CACHE=all`,
+   `ENABLE_RUN_PYTHON=false`, `LANGSMITH_TRACING=false`.
+3. Add a **frontend** service from the same repo with root directory `web`, set
+   `NEXT_PUBLIC_API_URL=https://<backend-domain>`, and deploy.
+4. Set backend `CORS_ORIGINS` to the exact frontend origin, then redeploy the backend.
+5. Verify `GET /health` returns `{"status":"ok", ...}`.
+
+### Deploy with Vercel (frontend) + Railway/Render (backend)
+
+- **Vercel:** import the repo, set **Root Directory** to `web`, add
+  `NEXT_PUBLIC_API_URL=https://<backend-domain>`, deploy. Never put provider keys in Vercel or
+  in any `NEXT_PUBLIC_*` variable.
+- **Railway:** backend service from this repo with `Dockerfile.api`, `/health` healthcheck,
+  and Postgres/Redis reference URLs.
+- **Render:** backend Web Service using Docker, Dockerfile path `./Dockerfile.api`, health
+  check path `/health`, root directory blank, start command blank.
+  The API normalizes `postgres://` / `postgresql://` URLs to the psycopg driver.
+
+### Docker
 
 ```bash
 docker build -f Dockerfile.api -t researchpilot-api .
 docker run --env-file .env -p 8000:8000 researchpilot-api
-# or: docker compose --profile app up -d   # starts the api next to compose Postgres + Redis
+# or: docker compose --profile app up -d --wait
 ```
 
-Set `CORS_ORIGINS='["https://your-vercel-domain"]'` and a long random `SECRET_KEY` in the API
-environment. `GET /health` returns 200 when Postgres, Redis and the LLM provider (API key or
-Ollama model) are reachable and 503 otherwise.
+## Security notes
 
-## Deploy Next.js + FastAPI with Vercel and Render
-
-1. **Vercel frontend:** import this GitHub repo, set **Root Directory** to `web/`, keep the
-   Next.js preset/default build command, and deploy once to get the production domain.
-2. **Render data services:** create a PostgreSQL database with the `pgvector` extension available
-   (or run `CREATE EXTENSION IF NOT EXISTS vector;` once). Redis is optional (used for LLM cache
-   and rate limiting); if you don't provision Redis, set `REDIS_URL=` (empty).
-   The API normalizes `postgres://` / `postgresql://` URLs to the psycopg 3 SQLAlchemy driver.
-3. **Render API:** create a new **Web Service** from this GitHub repo using **Docker**.
-   - Dockerfile path: `./Dockerfile.api`
-   - Health check path: `/health`
-   - Add environment variables (use Render internal connection URLs where available):
-
-   ```text
-   DATABASE_URL=<Render Postgres internal/external URL>
-   REDIS_URL=<Render Redis internal URL>
-   SECRET_KEY=<new random value, unique to this deployment>
-   CORS_ORIGINS=["https://<your-vercel-production-domain>"]
-   LARGE_MODEL=nvidia:nvidia/nemotron-3-ultra-550b-a55b
-   SMALL_MODEL=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b
-   NVIDIA_API_KEY=<backend secret>
-   TAVILY_API_KEY=<optional backend secret for web search>
-   LLM_CACHE=all
-   MAX_OUTPUT_TOKENS=8192
-   PARALLEL_TOOLS=false
-   ENABLE_RUN_PYTHON=false
-   LANGSMITH_TRACING=false
-   ```
-
-   Generate `SECRET_KEY` locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`;
-   paste the value into Render only. Do **not** put API keys in Vercel or any `NEXT_PUBLIC_*`
-   variable. Add `OPENROUTER_API_KEY` + `JUDGE_MODEL=openrouter:openrouter/free` only if you want
-   to run evaluation judging.
-4. **Connect frontend:** in Vercel add `NEXT_PUBLIC_API_URL=https://<your-render-api-domain>` and
-   redeploy. Make sure Render `CORS_ORIGINS` matches the exact Vercel origin (no trailing slash).
-5. **Verify:** open `https://<render-api-domain>/health` (expect `{"status":"ok"...}`), then test
-   ingest + chat in the deployed Vercel UI and confirm citations appear.
-
-## Deploy Next.js + FastAPI with Vercel and Railway
-
-Same as above, but on Railway: create PostgreSQL + Redis, deploy the API from this repo with
-`RAILWAY_DOCKERFILE_PATH=Dockerfile.api`, set `/health` as healthcheck, and use Railway service
-reference variables for `DATABASE_URL`/`REDIS_URL`.
-
-## Security model (read before a public launch)
-
-- **Sessions:** `POST /auth/session` mints an anonymous user id + HMAC-signed token
-  (`<user_id>.<exp>.<sig>`). The token is the only source of identity; clients cannot pass a
-  `user_id`, and every thread is stored under `<user_id>:<thread_id>`. Set `SECRET_KEY` so tokens
-  survive restarts and work across multiple workers. Rotate it to invalidate all sessions.
+- **Sessions:** `POST /auth/session` mints an anonymous user id and HMAC-signed token.
+  Clients cannot pass a `user_id`; every thread is stored under `<user_id>:<thread_id>`.
+  Set a constant `SECRET_KEY` in production so sessions survive restarts; rotate it to
+  invalidate all sessions.
 - **Rate limits:** session creation is limited per client IP; chat/approve/feedback/ingest are
-  limited per user (Redis fixed window; set the `*_RATE_LIMIT_PER_MINUTE` values, 0 disables).
-  These are anonymous sessions, so add real login (or an upstream auth proxy) for accountability.
-- **`run_python`:** disabled by default (`ENABLE_RUN_PYTHON=false`) because a subprocess can read
-  files and reach the network on the host. Enable only behind a real sandbox/container.
-- **Prompt injection guard** is a keyword check on the user's own message plus HITL approval for
-  sensitive tools; treat documents and web results as untrusted data.
+  limited per user when Redis is configured (`*_RATE_LIMIT_PER_MINUTE`, 0 disables). These are
+  anonymous sessions — add real login or an auth proxy before a public launch.
+- **`run_python`:** disabled by default because a subprocess is not a sandbox. Enable only
+  behind a hardened container or trusted users.
+- **Prompt injection:** keyword guard on user messages plus HITL approval for sensitive tools;
+  treat documents and web results as untrusted data.
+- **Secrets:** provider keys belong only in backend environment variables. Never commit `.env`
+  or paste keys into chat; rotate any key that has been exposed.
 
-## Deploy (Streamlit Community Cloud + Neon + Upstash)
+## Repository layout
 
-Free hosting. Postgres and Redis are external, and the default model provider is a hosted
-open-source API key (Groq). No Ollama host is required unless you choose local models.
+```text
+backend/            FastAPI app, LangGraph agents, RAG, evals, tests
+  app/core/         config, auth, Redis cache, rate limits, observability
+  app/graph/        supervisor, nodes, Postgres checkpointer/store
+  app/rag/          ingestion, chunking, hybrid retrieval, reranking
+  app/tools/        doc search, web search, calculator, python sandbox
+  evals/            golden datasets, eval runners, reports, CI workflow
+web/                Next.js frontend (SSE streaming UI)
+frontend/           optional Streamlit UI
+Dockerfile.api      FastAPI container (Render/Railway/Docker)
+docker-compose.yml  local Postgres + Redis + API stack
+```
 
-1. **Neon**: create a project and copy its connection string. Use it as
-   `postgresql+psycopg://USER:PASSWORD@HOST/DB?sslmode=require`. The app creates the pgvector
-   extension and tables on first use.
-2. **Upstash**: create a Redis database and copy its `rediss://...` URL.
-3. **Groq**: create an API key at console.groq.com (free tier) and set `GROQ_API_KEY`.
-4. **Streamlit Community Cloud** (share.streamlit.io, sign in with GitHub): Create app, choose
-   this repo, branch `main`, main file `frontend/streamlit_app.py`. In Advanced settings pick
-   Python 3.13 and paste the secrets as TOML (top-level keys become environment variables):
+## Documentation
 
-   ```toml
-   GROQ_API_KEY = "..."
-   LARGE_MODEL = "groq:qwen/qwen3.8-27b"
-   SMALL_MODEL = "groq:qwen/qwen3.8-27b"
-   JUDGE_MODEL = "groq:qwen/qwen3.8-27b"
-   TAVILY_API_KEY = "..."
-   LANGSMITH_API_KEY = "..."
-   DATABASE_URL = "postgresql+psycopg://...?sslmode=require"
-   REDIS_URL = "rediss://..."
-   LLM_CACHE = "all"          # Redis LLM cache (E9); "off" to disable
-   LANGSMITH_TRACING = "true"
-   LANGSMITH_PROJECT = "researchpilot-prod"
-   # Keep run_python off unless the host is sandboxed:
-   ENABLE_RUN_PYTHON = "false"
-   ```
+- [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) — architecture, eval plan, and status
+- [backend/evals/reports/eval_report.md](backend/evals/reports/eval_report.md) — full eval results
+- [.env.example](.env.example) — configuration reference
 
-   Optional local Ollama instead of Groq: set plain model names (`LARGE_MODEL = "qwen2.5-coder:7b"`,
-   etc.) and `OLLAMA_BASE_URL` / `OLLAMA_MODEL` pointing at a reachable Ollama host.
+---
 
-   Keep the app private unless you accept that any visitor can spend your API quota; the
-   Streamlit UI has no login (each browser session is a server-generated user id). It redeploys
-   on every push to `main`.
-
-Dependencies come from `frontend/requirements.txt`, exported from `backend/uv.lock` with CPU-only
-torch pinned by wheel URL. After changing dependencies, re-export it (`uv export --no-dev --group ui
---no-hashes --no-emit-project`) and swap the `torch==...+cpu` line for the wheel-URL lines.
-
-The root `Dockerfile` (port 7860) runs the same app on any Docker host, e.g. a Hugging Face Docker
-Space (needs HF PRO).
+<div align="center">
+Built with LangChain, LangGraph, FastAPI, Next.js, and PostgreSQL + pgvector.
+</div>
