@@ -113,27 +113,26 @@ Set `CORS_ORIGINS='["https://your-vercel-domain"]'` and a long random `SECRET_KE
 environment. `GET /health` returns 200 when Postgres, Redis and the LLM provider (API key or
 Ollama model) are reachable and 503 otherwise.
 
-## Deploy Next.js + FastAPI with Vercel and Railway
+## Deploy Next.js + FastAPI with Vercel and Render
 
 1. **Vercel frontend:** import this GitHub repo, set **Root Directory** to `web/`, keep the
-   Next.js preset/default build command, and deploy once to obtain the production domain.
-2. **Railway data services:** create PostgreSQL and Redis services. Use a PostgreSQL service with
-   the `vector` extension available. Railway's PostgreSQL URL (`postgres://` or `postgresql://`)
-   is normalized by the API to the psycopg 3 SQLAlchemy driver.
-3. **Railway API:** add this GitHub repo as a service. Set `RAILWAY_DOCKERFILE_PATH=Dockerfile.api`,
-   generate a public domain, and set a healthcheck path of `/health`. Add these variables to the
-   API service (use Railway reference variables for the database and Redis URLs):
+   Next.js preset/default build command, and deploy once to get the production domain.
+2. **Render data services:** create a PostgreSQL database with the `pgvector` extension available
+   (or run `CREATE EXTENSION IF NOT EXISTS vector;` once). Create a Redis/Key Value instance.
+   The API normalizes `postgres://` / `postgresql://` URLs to the psycopg 3 SQLAlchemy driver.
+3. **Render API:** create a new **Web Service** from this GitHub repo using **Docker**.
+   - Dockerfile path: `./Dockerfile.api`
+   - Health check path: `/health`
+   - Add environment variables (use Render internal connection URLs where available):
 
    ```text
-   DATABASE_URL=<PostgreSQL service DATABASE_URL reference>
-   REDIS_URL=<Redis service REDIS_URL reference>
+   DATABASE_URL=<Render Postgres internal/external URL>
+   REDIS_URL=<Render Redis internal URL>
    SECRET_KEY=<new random value, unique to this deployment>
    CORS_ORIGINS=["https://<your-vercel-production-domain>"]
    LARGE_MODEL=nvidia:nvidia/nemotron-3-ultra-550b-a55b
    SMALL_MODEL=nvidia:nvidia/nemotron-3.5-super-vl-120b-a12b
    NVIDIA_API_KEY=<backend secret>
-   JUDGE_MODEL=openrouter:openrouter/free
-   OPENROUTER_API_KEY=<optional backend secret for evaluations>
    TAVILY_API_KEY=<optional backend secret for web search>
    LLM_CACHE=all
    MAX_OUTPUT_TOKENS=8192
@@ -143,15 +142,19 @@ Ollama model) are reachable and 503 otherwise.
    ```
 
    Generate `SECRET_KEY` locally with `python -c "import secrets; print(secrets.token_urlsafe(48))"`;
-   enter the result directly into Railway and never commit it. Add `OPENROUTER_API_KEY` only if you
-   want to run the evaluation judge; it is not required for normal chat. Do not put provider keys
-   in Vercel or any `NEXT_PUBLIC_*` variable.
-4. **Connect the frontend:** add `NEXT_PUBLIC_API_URL=https://<your-railway-api-domain>` to the
-   Vercel project and redeploy. The Railway `CORS_ORIGINS` value must match the Vercel production
-   origin exactly (scheme and hostname, no trailing slash).
-5. Verify the Railway `/health` endpoint reports `status: ok`, then ingest a small test source and
-   confirm the deployed UI returns a citation-grounded answer. Railway and Vercel deploy on future
-   pushes to the configured GitHub branch.
+   paste the value into Render only. Do **not** put API keys in Vercel or any `NEXT_PUBLIC_*`
+   variable. Add `OPENROUTER_API_KEY` + `JUDGE_MODEL=openrouter:openrouter/free` only if you want
+   to run evaluation judging.
+4. **Connect frontend:** in Vercel add `NEXT_PUBLIC_API_URL=https://<your-render-api-domain>` and
+   redeploy. Make sure Render `CORS_ORIGINS` matches the exact Vercel origin (no trailing slash).
+5. **Verify:** open `https://<render-api-domain>/health` (expect `{"status":"ok"...}`), then test
+   ingest + chat in the deployed Vercel UI and confirm citations appear.
+
+## Deploy Next.js + FastAPI with Vercel and Railway
+
+Same as above, but on Railway: create PostgreSQL + Redis, deploy the API from this repo with
+`RAILWAY_DOCKERFILE_PATH=Dockerfile.api`, set `/health` as healthcheck, and use Railway service
+reference variables for `DATABASE_URL`/`REDIS_URL`.
 
 ## Security model (read before a public launch)
 
