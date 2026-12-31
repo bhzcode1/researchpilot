@@ -18,12 +18,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 # Cloud secrets reach os.environ (where Settings and provider SDKs look) only once parsed
 st.secrets.load_if_toml_exists()
 
-from app.api.feedback import submit_feedback  # noqa: E402
-from app.core.auth import new_user_id  # noqa: E402
-from app.core.schemas import Report, UserContext  # noqa: E402
-from app.graph.build import build_graph, new_turn  # noqa: E402
-from app.graph.memory import get_checkpointer, get_prefs, get_store, set_prefs  # noqa: E402
-from app.ingest.pipeline import ingest  # noqa: E402
+from app.api.feedback import submit_feedback
+from app.core.auth import new_user_id
+from app.core.schemas import Report, UserContext
+from app.graph.build import build_graph, new_turn
+from app.graph.memory import get_checkpointer, get_prefs, get_store, set_prefs
+from app.ingest.pipeline import ingest
 
 MAX_PDF_MB = 20
 UPLOADS = Path(tempfile.gettempdir()) / "researchpilot-uploads"
@@ -60,7 +60,7 @@ def add_source(source: str, label: str) -> None:
     with st.spinner(f"Ingesting {label}…"):
         try:
             r = ingest(source, s.user_id)
-        except Exception as e:  # bad URL, blocked transcript, unreadable PDF
+        except Exception as e:  # noqa: BLE001  # bad URL, blocked transcript, unreadable PDF
             st.sidebar.error(f"Could not ingest {label}: {e}")
             return
     s.sources.append(f"{label} ({r['chunks']} chunks)")
@@ -80,7 +80,9 @@ with st.sidebar:
         if pdf.size > MAX_PDF_MB * 1_000_000:
             st.error(f"PDF is larger than {MAX_PDF_MB} MB")
         else:
-            name = re.sub(r"[^\w.-]", "_", Path(pdf.name).name)  # no paths from the client
+            name = re.sub(
+                r"[^\w.-]", "_", Path(pdf.name).name
+            )  # no paths from the client
             path = UPLOADS / s.user_id / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(pdf.getvalue())
@@ -111,7 +113,9 @@ def show_report(r: Report) -> None:
             st.caption(f"  ↳ [{c.source}{page}]({c.source}) — “{c.quote}”")
     if r.comparison_table_markdown:
         st.markdown(r.comparison_table_markdown)
-    st.caption(f"confidence {r.confidence:.0%}" + ("" if r.answerable else " · not answerable"))
+    st.caption(
+        f"confidence {r.confidence:.0%}" + ("" if r.answerable else " · not answerable")
+    )
 
 
 def ask_feedback(run_id) -> None:
@@ -126,7 +130,7 @@ def ask_feedback(run_id) -> None:
     if st.button("Send feedback", key=f"fbs-{run_id}"):
         try:
             submit_feedback(run_id, rating, comment)
-        except Exception as e:  # LangSmith down or no key: keep the answer usable
+        except Exception as e:  # noqa: BLE001  # LangSmith down or no key: keep the answer usable
             st.warning(f"Feedback not saved: {e}")
             return
         s.rated.add(run_id)
@@ -135,7 +139,9 @@ def ask_feedback(run_id) -> None:
 
 def show(role: str, payload, run_id=None) -> None:
     with st.chat_message(role):
-        if isinstance(payload, Report):  # a statement: Streamlit renders bare expressions
+        if isinstance(
+            payload, Report
+        ):  # a statement: Streamlit renders bare expressions
             show_report(payload)
         else:
             st.markdown(payload)
@@ -157,8 +163,10 @@ def run(payload) -> None:
     run_id = uuid4()  # the LangSmith trace id of this invoke, so feedback lands on it
     with st.spinner("Researching…"):
         try:
-            handle(agent().invoke(payload, cfg | {"run_id": run_id}, context=ctx), run_id)
-        except Exception as e:  # provider down / rate limited after retries
+            handle(
+                agent().invoke(payload, cfg | {"run_id": run_id}, context=ctx), run_id
+            )
+        except Exception as e:  # noqa: BLE001  # provider down / rate limited after retries
             s.history.append(("assistant", f"Something went wrong: {e}", None))
 
 

@@ -164,15 +164,18 @@ researchpilot/
 from typing import Literal
 from pydantic import BaseModel, Field
 
+
 class Citation(BaseModel):
     source: str
     page: int | None = None
     chunk_id: str
     quote: str = Field(description="Short supporting excerpt")
 
+
 class Finding(BaseModel):
     claim: str
     citations: list[Citation]
+
 
 class Report(BaseModel):
     title: str
@@ -181,6 +184,7 @@ class Report(BaseModel):
     comparison_table_markdown: str | None = None
     answerable: bool = Field(description="False if sources lack the answer")
     confidence: float = Field(ge=0, le=1)
+
 
 class Route(BaseModel):
     next: Literal["researcher", "analyst", "writer", "FINISH"]
@@ -195,6 +199,7 @@ from typing import Annotated
 from typing_extensions import TypedDict
 from langgraph.graph.message import add_messages
 
+
 class ResearchState(TypedDict):
     messages: Annotated[list, add_messages]
     question: str
@@ -202,7 +207,7 @@ class ResearchState(TypedDict):
     analysis: str | None
     report: dict | None
     next_agent: str
-    iterations: int          # hard stop at > 8
+    iterations: int  # hard stop at > 8
 ```
 
 ---
