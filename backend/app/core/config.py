@@ -4,6 +4,7 @@ from functools import lru_cache
 from typing import Literal
 
 from dotenv import load_dotenv
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 # Export .env into os.environ so provider SDKs and LangSmith find their API keys too.
@@ -48,6 +49,16 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot"
     redis_url: str = "redis://localhost:6379/0"
+
+    @field_validator("database_url", mode="before")
+    @classmethod
+    def use_psycopg_driver(cls, value: str) -> str:
+        """Normalize standard Railway/Postgres URLs to the psycopg 3 SQLAlchemy driver."""
+        for scheme in ("postgres://", "postgresql://"):
+            if value.startswith(scheme):
+                return "postgresql+psycopg://" + value[len(scheme) :]
+        return value
+
     daily_token_budget_per_user: int = 200_000
     # API auth: HMAC secret for anonymous signed session tokens. Set SECRET_KEY in production;
     # empty = random per-process key (tokens invalidate on restart, fine for local dev).
