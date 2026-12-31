@@ -40,6 +40,9 @@ services:
       SMALL_MODEL: ${SMALL_MODEL:-groq:qwen/qwen3.8-27b}
       BACKUP_MODEL: ${BACKUP_MODEL:-}
       WRITER_MODEL: ${WRITER_MODEL:-}
+      MAX_OUTPUT_TOKENS: ${MAX_OUTPUT_TOKENS:-8192}
+      PARALLEL_TOOLS: ${PARALLEL_TOOLS:-false}
+      LLM_CACHE: ${LLM_CACHE:-all}
       JUDGE_MODEL: ${JUDGE_MODEL:-groq:qwen/qwen3.8-27b}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       NVIDIA_API_KEY: ${NVIDIA_API_KEY:-}
