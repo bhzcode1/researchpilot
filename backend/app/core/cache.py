@@ -62,6 +62,6 @@ def llm_cache(tier: str, settings: Settings | None = None) -> RedisLLMCache | bo
     if s.llm_cache == "off" or (s.llm_cache == "small" and tier != "small"):
         return False
     redis_url = s.redis_url.strip()
-    if not redis_url:
+    if redis_url.lower() in {"", "none", "disabled", "false", "off", "0"}:
         return False
     return RedisLLMCache(redis.Redis.from_url(redis_url), s.llm_cache_ttl_s)
