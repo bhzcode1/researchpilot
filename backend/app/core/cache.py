@@ -33,7 +33,7 @@ class RedisLLMCache(BaseCache):
     def lookup(self, prompt: str, llm_string: str) -> RETURN_VAL_TYPE | None:
         try:
             raw = self.client.get(self.key(prompt, llm_string))
-        except redis.RedisError:
+        except Exception:
             return None  # the cache is an optimisation: never fail a call over it
         if raw is None:
             return None
@@ -48,7 +48,7 @@ class RedisLLMCache(BaseCache):
     def update(self, prompt: str, llm_string: str, return_val: RETURN_VAL_TYPE) -> None:
         try:
             self.client.set(self.key(prompt, llm_string), dumps(return_val), ex=self.ttl_s)
-        except redis.RedisError:
+        except Exception:
             pass
 
     def clear(self, **kwargs) -> None:
