@@ -218,3 +218,47 @@ export const IconLoader = (p: IconProps) => (
     <path d="M21 12a9 9 0 1 1-6.219-8.56" />
   </Base>
 );
+
+export const IconSearch = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.2-3.2" />
+  </Base>
+);
+
+export const IconDatabase = (p: IconProps) => (
+  <Base {...p}>
+    <ellipse cx="12" cy="5.5" rx="8" ry="3" />
+    <path d="M4 5.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+    <path d="M4 11.5v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6" />
+  </Base>
+);
+
+export const IconGrid = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="3.5" y="3.5" width="7" height="7" rx="1.6" />
+    <rect x="13.5" y="3.5" width="7" height="7" rx="1.6" />
+    <rect x="3.5" y="13.5" width="7" height="7" rx="1.6" />
+    <rect x="13.5" y="13.5" width="7" height="7" rx="1.6" />
+  </Base>
+);
+
+export const IconHistory = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" />
+    <path d="M3.5 4.5v4h4" />
+    <path d="M12 7.5V12l3 1.8" />
+  </Base>
+);
+
+export const IconChevronRight = (p: IconProps) => (
+  <Base {...p}>
+    <path d="m9 5.5 6 6.5-6 6.5" />
+  </Base>
+);
+
+export const IconArrowRight = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M4 12h16M13 5l7 7-7 7" />
+  </Base>
+);

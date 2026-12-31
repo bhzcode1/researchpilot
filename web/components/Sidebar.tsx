@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import type { SourceItem, ThemeMode, ThreadSummary } from "../lib/types";
+import type { SourceItem, ThreadSummary } from "../lib/types";
 import {
   BrandMark,
   IconAlert,
@@ -11,10 +11,8 @@ import {
   IconLink,
   IconLoader,
   IconMessage,
-  IconMoon,
   IconPlus,
   IconSidebarLeft,
-  IconSun,
   IconUpload,
   IconX,
 } from "./Icons";
@@ -31,8 +29,6 @@ type SidebarProps = {
   activeThreadId: string;
   onSelectThread: (id: string) => void;
   onNewThread: () => void;
-  theme: ThemeMode;
-  onToggleTheme: () => void;
 };
 
 export function Sidebar({
@@ -47,8 +43,6 @@ export function Sidebar({
   activeThreadId,
   onSelectThread,
   onNewThread,
-  theme,
-  onToggleTheme,
 }: SidebarProps) {
   const [url, setUrl] = useState("");
   const [dragging, setDragging] = useState(false);
@@ -83,7 +77,7 @@ export function Sidebar({
             </span>
             <div className="brand-text">
               <span className="brand-name">ResearchPilot</span>
-              <span className="brand-sub">Research Desk</span>
+              <span className="brand-sub">AI Research Assistant</span>
             </div>
           </div>
           <button
@@ -100,7 +94,7 @@ export function Sidebar({
         <div className="sidebar-primary-action">
           <button type="button" className="new-thread-btn" onClick={onNewThread}>
             <IconPlus size={15} />
-            <span>New research</span>
+            <span>New conversation</span>
           </button>
         </div>
 
@@ -226,7 +220,7 @@ export function Sidebar({
           {threads.length > 0 && (
             <section className="sidebar-section">
               <div className="section-head">
-                <span className="section-label">Recent inquiries</span>
+                <span className="section-label">Recent conversations</span>
               </div>
               <ul className="thread-list">
                 {threads.map((t) => (
@@ -249,17 +243,11 @@ export function Sidebar({
         <div className="sidebar-footer">
           <div className="workspace-pill">
             <span className="status-pulse" />
-            <span>Local session</span>
+            <span>Private session</span>
           </div>
-          <button
-            type="button"
-            className="theme-toggle"
-            onClick={onToggleTheme}
-            aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-            title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
-          >
-            {theme === "light" ? <IconMoon size={14} /> : <IconSun size={14} />}
-          </button>
+          <span className="sidebar-session-id" title={user || undefined}>
+            {user ? user.slice(0, 8) : "…"}
+          </span>
         </div>
       </aside>
     </>

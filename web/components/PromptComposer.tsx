@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { IconArrowUp, IconPaperclip, IconStop } from "./Icons";
-import { PromptMascot } from "./PromptMascot";
 
 type PromptComposerProps = {
   value: string;
@@ -27,9 +26,6 @@ export function PromptComposer({
 }: PromptComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
-  const [focused, setFocused] = useState(false);
-
-  const mascotState = busy ? "thinking" : focused || value.length > 0 ? "typing" : "idle";
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -56,16 +52,13 @@ export function PromptComposer({
           if (!busy && value.trim() && !disabled) onSubmit();
         }}
       >
-        <PromptMascot state={mascotState} textLength={value.length} />
         <textarea
           ref={textareaRef}
           rows={1}
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask about filings, compare theses, or request a cited memo…"
+          placeholder="Ask anything about your sources…"
           maxLength={4000}
           disabled={disabled || busy}
           aria-label="Research prompt"
