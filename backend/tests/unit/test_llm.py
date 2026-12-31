@@ -6,13 +6,14 @@ from app.core.config import Settings
 
 
 def _settings(**kw) -> Settings:
-    return Settings(
+    base = dict(
         large_model="p:large",
         small_model="p:small",
         ollama_model="qwen2.5-coder:7b",
         ollama_base_url="http://ollama.local:11434",
-        **kw,
     )
+    base.update(kw)
+    return Settings(**base)
 
 
 def test_tiers_use_configured_local_ollama(monkeypatch):
@@ -30,6 +31,49 @@ def test_tiers_use_configured_local_ollama(monkeypatch):
     assert [c["model"] for c in calls] == ["qwen2.5-coder:7b"] * 2
     assert all(c["base_url"] == "http://ollama.local:11434" for c in calls)
     assert all(c["num_predict"] == 4096 for c in calls)
+
+
+def test_provider_prefixed_models_use_hosted_api(monkeypatch):
+    calls = []
+
+    def fake_init(name, **kw):
+        calls.append((name, kw))
+        return GenericFakeChatModel(messages=iter([AIMessage(content=name)]))
+
+    monkeypatch.setattr(llm, "init_chat_model", fake_init)
+    settings = _settings(
+        large_model="groq:qwen/qwen3.8-27b",
+        small_model="groq:qwen/qwen3.8-27b",
+        judge_model="groq:qwen/qwen3.8-27b",
+        max_output_tokens=2048,
+    )
+
+    assert llm.get_llm("large", settings).invoke("hi").content == "groq:qwen/qwen3.8-27b"
+    assert llm.chat_model("groq:qwen/qwen3.8-27b", settings).invoke("hi").content.startswith("groq")
+    assert [c[0] for c in calls] == ["groq:qwen/qwen3.8-27b"] * 2
+    assert all(c[1]["max_tokens"] == 2048 for c in calls)
+
+
+def test_is_provider_model_distinguishes_ollama_names():
+    assert llm.is_provider_model("groq:qwen/qwen3.8-27b")
+    assert llm.is_provider_model("nvidia:nvidia/nemotron-3-ultra-550b-a55b")
+    assert not llm.is_provider_model("qwen2.5-coder:7b")
+    assert not llm.is_provider_model("p:large")
+    assert not llm.is_provider_model(None)
+
+
+def test_backup_model_wraps_primary_with_fallbacks(monkeypatch):
+    made = []
+
+    def fake_chat(name, settings=None):
+        made.append(name)
+        return GenericFakeChatModel(messages=iter([AIMessage(content=name)]))
+
+    monkeypatch.setattr(llm, "chat_model", fake_chat)
+    settings = _settings(large_model="groq:primary", backup_model="nvidia:backup")
+    result = llm.get_llm("large", settings)
+    assert made == ["groq:primary", "nvidia:backup"]
+    assert result.invoke("hi").content == "groq:primary"
 
 
 def test_ollama_model_supports_agent_binding_apis():
@@ -75,6 +119,6 @@ def test_qwen_json_tool_call_is_normalized_only_for_a_bound_tool():
         {"a": 19, "b": 23},
         {"a": 2, "b": 3},
     ]
-    assert ToolCallingChatOllama._parse_calls(
-        '{"name":"unknown","arguments":{"a":19}}', tools
-    ) is None
+    assert (
+        ToolCallingChatOllama._parse_calls('{"name":"unknown","arguments":{"a":19}}', tools) is None
+    )

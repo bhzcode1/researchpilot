@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 st.secrets.load_if_toml_exists()
 
 from app.api.feedback import submit_feedback  # noqa: E402
+from app.core.auth import new_user_id  # noqa: E402
 from app.core.schemas import Report, UserContext  # noqa: E402
 from app.graph.build import build_graph, new_turn  # noqa: E402
 from app.graph.memory import get_checkpointer, get_prefs, get_store, set_prefs  # noqa: E402
@@ -42,9 +43,10 @@ def agent():
 
 
 s = st.session_state
-# shortcut: no login, each browser session is its own user (documents are private to the session
-# and gone after a reload; the token budget is per session too). Add auth before a real launch.
-s.setdefault("user_id", f"web-{uuid4().hex[:12]}")
+# No login: each browser session gets a random server-side user id (never taken from the client).
+# Documents/threads are private to the session and gone after a reload; the token budget is per
+# session too. Add real accounts if data must persist across sessions or browsers.
+s.setdefault("user_id", new_user_id())
 s.setdefault("thread_id", str(uuid4()))
 s.setdefault("history", [])  # (role, payload, run_id) for display; run_id is rateable
 s.setdefault("rated", set())  # run_ids that already got feedback

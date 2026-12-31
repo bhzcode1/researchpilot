@@ -8,6 +8,7 @@ from langchain.agents.middleware import (
     AgentState,
     HumanInTheLoopMiddleware,
     ModelCallLimitMiddleware,
+    ModelFallbackMiddleware,
     ModelRetryMiddleware,
     ToolRetryMiddleware,
     hook_config,
@@ -21,7 +22,11 @@ BUDGET_REACHED = "You have used today's token budget. Please try again tomorrow.
 
 
 def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inner=()):
-    """The stack every agent shares, in spec order; `inner` goes between budget and HITL."""
+    """The stack every agent shares, in spec order; `inner` goes between budget and HITL.
+
+    Fallback only for the configured model (model=None): a test's fake model has no backup.
+    """
+    fallback = [ModelFallbackMiddleware(s.backup_model)] if model is None and s.backup_model else []
     return [
         TokenBudgetMiddleware(s.daily_token_budget_per_user, redis_client),
         *inner,
@@ -35,6 +40,7 @@ def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inn
         ToolRetryMiddleware(max_retries=2),
         # on_failure="error": a failed call raises instead of posing as the model's answer
         ModelRetryMiddleware(max_retries=2, on_failure="error"),
+        *fallback,
     ]
 
 

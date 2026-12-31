@@ -6,11 +6,16 @@ from langgraph.types import Command
 
 import app.tools.doc_search as doc_search
 from app.agents.middleware import BUDGET_REACHED, TokenBudgetMiddleware
-from app.agents.researcher import build_researcher
+from app.agents.researcher import build_researcher, researcher_tools
 from app.core.config import Settings
 from app.core.schemas import Report, UserContext
 
-SETTINGS = Settings(large_model="p:large", small_model="p:small", daily_token_budget_per_user=100)
+SETTINGS = Settings(
+    large_model="p:large",
+    small_model="p:small",
+    daily_token_budget_per_user=100,
+    enable_run_python=True,  # graph/approval tests exercise run_python
+)
 CTX = UserContext(user_id="u1")
 DOC = Document(
     page_content="LoRA freezes weights.", metadata={"chunk_id": "d1_c3", "source": "lora.pdf"}
@@ -61,6 +66,13 @@ def agent(*msgs, redis=None):
 
 
 CFG = {"configurable": {"thread_id": "t1"}}
+
+
+def test_run_python_tool_is_off_by_default():
+    off = Settings(large_model="p:large", small_model="p:small")
+    assert off.enable_run_python is False
+    assert "run_python" not in [t.name for t in researcher_tools(off)]
+    assert "run_python" in [t.name for t in researcher_tools(SETTINGS)]
 
 
 def test_searches_documents_then_returns_cited_report(monkeypatch):

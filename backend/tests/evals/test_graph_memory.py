@@ -13,7 +13,11 @@ from app.core.schemas import Route, UserContext
 from app.graph.build import build_graph, new_turn
 from app.graph.memory import get_checkpointer, get_prefs, get_store, new_pool, set_prefs
 
-SETTINGS = Settings(large_model="p:large", small_model="p:small")
+SETTINGS = Settings(
+    large_model="p:large",
+    small_model="p:small",
+    enable_run_python=True,  # approval test
+)
 CTX = UserContext(user_id=f"mem-{uuid4().hex[:8]}")
 REPORT = {"title": "t", "summary": "s", "findings": [], "answerable": False, "confidence": 0.0}
 

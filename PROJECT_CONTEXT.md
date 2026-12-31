@@ -47,7 +47,7 @@ Finish a tier completely before starting the next.
 | Language | Python 3.11+ |
 | LLM framework | `langchain` 1.x, `langchain-core`, `langchain-classic` (legacy retrievers only), `langchain-community`, `langchain-text-splitters` |
 | Orchestration | `langgraph` 1.x |
-| Models | One local Ollama chat model via `langchain-ollama` |
+| Models | Hosted open-source models via API key (`provider:model` through `init_chat_model`, default Groq qwen); optional local Ollama for non-prefixed names |
 | Vector DB | PostgreSQL + pgvector (Chroma allowed for local experiments) |
 | Cache | Redis (LLM cache, embedding cache) |
 | Backend | FastAPI + Uvicorn, SSE streaming |
@@ -64,7 +64,7 @@ Finish a tier completely before starting the next.
 
 ### Use current APIs
 - Agents: `from langchain.agents import create_agent`. **Do not** use `langgraph.prebuilt.create_react_agent` (deprecated), `AgentExecutor`, `initialize_agent` or `LLMChain`.
-- Models: use the shared `app.core.llm.chat_model()` factory for the Ollama model configured with `OLLAMA_MODEL` and `OLLAMA_BASE_URL`.
+- Models: use the shared `app.core.llm.chat_model()` factory. `provider:model` names (e.g. `groq:qwen/qwen3.8-27b`, `nvidia:...`) go through `init_chat_model`; plain names (e.g. `qwen2.5-coder:7b`) use the local Ollama server configured with `OLLAMA_MODEL` / `OLLAMA_BASE_URL`.
 - Middleware: `from langchain.agents.middleware import ...` (PIIMiddleware, SummarizationMiddleware, HumanInTheLoopMiddleware, ModelCallLimitMiddleware, ToolRetryMiddleware).
 - Memory: LangGraph checkpointers (thread memory) and stores (long-term). **Do not** use `ConversationBufferMemory` or other legacy memory classes.
 - Tools: `@tool` from `langchain.tools`, with clear docstrings and typed args.
@@ -209,14 +209,14 @@ class ResearchState(TypedDict):
 
 ## 8. Key implementation notes
 
-- **`core/llm.py`**: `get_llm(tier="large"|"small")` returns the configured local Ollama model.
+- **`core/llm.py`**: `chat_model(name)` / `get_llm(tier="large"|"small")` route provider-prefixed names to `init_chat_model` and plain names to local Ollama; `BACKUP_MODEL` wraps the primary with a fallback.
 - **RAG chain**: LCEL `RunnableParallel(context=retriever | format_docs, question=RunnablePassthrough()) | prompt | llm.with_structured_output(Report)`.
 - **Retrieval**: hybrid BM25 + vector ensemble → optional multi-query → reranker (contextual compression) → keep the top 4–6 chunks.
 - **Grading**: relevance grading drops irrelevant chunks; if none remain, set `answerable=False` and abstain.
 - **Researcher agent middleware stack** (order matters; check docs):
   `PIIMiddleware("email", strategy="redact", apply_to_input=True)`,
   `SummarizationMiddleware(model=get_llm("small"))`,
-  `HumanInTheLoopMiddleware(interrupt_on={"draft_email": True, "run_python": True})`,
+  `HumanInTheLoopMiddleware(interrupt_on={"draft_email": True, "run_python": ENABLE_RUN_PYTHON})`,
   `ModelCallLimitMiddleware(thread_limit=20, run_limit=8, exit_behavior="end")`,
   `ToolRetryMiddleware(max_retries=2)`,
   custom `TokenBudgetMiddleware`.
@@ -313,31 +313,40 @@ Always record the dataset version (e.g. `golden-v2`) with results.
 
 ## 10. API
 
+All user-scoped endpoints require `Authorization: Bearer <token>` from `POST /auth/session`; the server derives `user_id` and thread scope from the token (clients never send `user_id`).
+
 | Endpoint | Method | Purpose |
 |---|---|---|
-| `/ingest` | POST | Upload file or URL → `{doc_id, chunks}` |
-| `/documents` | GET | List the user's documents |
-| `/chat` | POST (SSE) | Stream tokens + agent steps; returns `run_id` |
-| `/threads/{id}` | GET | History from the checkpointer |
-| `/approve/{thread_id}` | POST | Approve/reject a paused action; resume the graph |
+| `/auth/session` | POST | Mint an anonymous user id + signed bearer token (rate-limited per IP) |
+| `/ingest` | POST | Upload a PDF or URL → `{source, doc_id, chunks}` |
+| `/documents` | GET | List the authenticated user's documents |
+| `/documents/{doc_id}` | DELETE | Delete one of the user's documents (chunks + record-manager keys) |
+| `/chat` | POST (SSE) | Send `{thread_id, message}`; streams run/step/token/approval/done/error |
+| `/approve` | POST (SSE) | Send `{thread_id, decisions}` to resume a paused action |
 | `/feedback` | POST | Thumbs up/down + comment for `run_id` |
-| `/reports/{id}` | GET | Report as Markdown/PDF |
-| `/health` | GET | Health check |
+| `/health` | GET | 200 when Postgres, Redis and the configured LLM provider are reachable, else 503 |
 
 ---
 
 ## 11. Security and guardrails
 - PII redaction on input and output; never log raw documents.
-- `user_id` filter on every retrieval; covered by a red-team test.
-- Python tool runs sandboxed with timeouts and requires approval.
-- Injection defence: a custom middleware flags tool calls the user did not request.
-- Upload size/type limits; per-user rate limits and daily token budget.
+- `user_id` comes only from a signed bearer token (`POST /auth/session`) and filters every retrieval; covered by a red-team test. Set `SECRET_KEY` in production.
+- `run_python` is disabled by default (`ENABLE_RUN_PYTHON=false`) because a subprocess is not a sandbox; when enabled it has timeouts/rlimits and requires approval.
+- Injection defence: a custom middleware flags tool calls the user did not request; HITL approves sensitive tools; documents and web results are untrusted data.
+- Upload size/type limits; per-user rate limits on chat/approve/feedback/ingest (Redis, fails open if Redis is down) and daily token budget.
 
 ---
 
 ## 12. Environment variables (`.env.example`)
 
 ```
+# Models: provider:model via API key (default Groq open-source), or plain name for local Ollama
+LARGE_MODEL=groq:qwen/qwen3.8-27b
+SMALL_MODEL=groq:qwen/qwen3.8-27b
+JUDGE_MODEL=groq:qwen/qwen3.8-27b
+GROQ_API_KEY=
+BACKUP_MODEL=
+# Optional local Ollama mode (plain model names)
 OLLAMA_BASE_URL=http://localhost:11434
 OLLAMA_MODEL=qwen2.5-coder:7b
 EMBEDDING_MODEL=huggingface:BAAI/bge-small-en-v1.5
@@ -347,9 +356,13 @@ LANGSMITH_TRACING=true
 LANGSMITH_PROJECT=researchpilot-dev
 DATABASE_URL=postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot
 REDIS_URL=redis://localhost:6379/0
-JUDGE_MODEL=<provider>:<judge-model>
+SECRET_KEY=
+ENABLE_RUN_PYTHON=false
+CORS_ORIGINS=["http://localhost:3000"]
 DAILY_TOKEN_BUDGET_PER_USER=200000
 ```
+
+See `.env.example` for the full list (rate limits, cache, MCP).
 
 ---
 

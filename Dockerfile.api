@@ -1,0 +1,29 @@
+# ResearchPilot FastAPI backend for the Next.js frontend (port 8000, healthcheck GET /health).
+# Postgres (pgvector) and Redis are external. Configure via environment / --env-file .env:
+# DATABASE_URL, REDIS_URL, SECRET_KEY, GROQ_API_KEY (default hosted models) and CORS_ORIGINS.
+FROM python:3.14-slim
+
+COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
+
+RUN useradd -m -u 1000 user
+USER user
+ENV HOME=/home/user \
+    UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
+    PATH=/home/user/app/backend/.venv/bin:$PATH
+WORKDIR /home/user/app
+
+# deps first so code edits don't reinstall them
+COPY --chown=user backend/pyproject.toml backend/uv.lock backend/
+RUN cd backend && uv sync --frozen --no-dev --no-install-project
+COPY --chown=user backend backend
+RUN cd backend && uv sync --frozen --no-dev
+# bake the embedding model in: no 130 MB download on every cold start
+RUN python -c "from sentence_transformers import SentenceTransformer as S; S('BAAI/bge-small-en-v1.5')"
+
+WORKDIR /home/user/app/backend
+EXPOSE 8000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=4)" || exit 1
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]

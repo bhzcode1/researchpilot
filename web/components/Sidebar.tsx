@@ -83,7 +83,7 @@ export function Sidebar({
             </span>
             <div className="brand-text">
               <span className="brand-name">ResearchPilot</span>
-              <span className="brand-sub">Investment Desk</span>
+              <span className="brand-sub">Research Desk</span>
             </div>
           </div>
           <button
@@ -207,8 +207,8 @@ export function Sidebar({
                         type="button"
                         className="source-remove"
                         onClick={() => onRemoveSource(item.id)}
-                        aria-label={`Remove ${item.label} from list`}
-                        title="Dismiss from list"
+                        aria-label={`Remove ${item.label}`}
+                        title="Remove source and its indexed chunks"
                       >
                         <IconX size={12} />
                       </button>

@@ -21,11 +21,12 @@ export function parseSSE(buf: string): [SSEvent[], string] {
 export async function* streamPost(
   url: string,
   body: unknown,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  headers: Record<string, string> = {}
 ): AsyncGenerator<SSEvent> {
   const res = await fetch(url, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify(body),
     signal,
   });

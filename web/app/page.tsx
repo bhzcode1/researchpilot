@@ -32,27 +32,56 @@ import {
 const API = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 const MAX_PDF_BYTES = 20 * 1_000_000;
 
-function getOrCreateUserId(): string {
-  let id = localStorage.getItem("rp-user");
-  if (!id) {
-    id = `web-${crypto.randomUUID()}`;
-    localStorage.setItem("rp-user", id);
+type Session = { user_id: string; token: string };
+
+const SESSION_KEY = "rp-session";
+const THREADS_KEY = "rp-threads";
+const SOURCES_KEY = "rp-sources";
+
+/** Signed session saved by the backend; discarded when missing, malformed or expired. */
+function readSession(): Session | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const s = JSON.parse(raw) as Partial<Session>;
+    if (!s.user_id || !s.token) return null;
+    const exp = Number(s.token.split(".")[1]);
+    if (!Number.isFinite(exp) || exp * 1000 <= Date.now()) return null;
+    return { user_id: s.user_id, token: s.token };
+  } catch {
+    return null;
   }
-  return id;
+}
+
+async function createSession(): Promise<Session> {
+  const res = await fetch(`${API}/auth/session`, { method: "POST" });
+  if (!res.ok) throw new Error(await errorText(res));
+  const data = (await res.json()) as Partial<Session>;
+  if (!data.user_id || !data.token) throw new Error("Invalid session response");
+  return { user_id: data.user_id, token: data.token };
+}
+
+function readStored<T>(key: string): T | null {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
 }
 
 const STARTERS = [
   {
-    title: "Compare theses",
-    prompt: "Compare the key bull and bear arguments across my uploaded sources",
+    title: "Compare sources",
+    prompt: "Compare the key claims and methods across my uploaded sources",
   },
   {
-    title: "Financial summary",
-    prompt: "Summarize the revenue drivers, margins, and primary risks with exact citations",
+    title: "Cited summary",
+    prompt: "Summarize the main findings, trade-offs, and open questions with exact citations",
   },
   {
-    title: "Executive memo",
-    prompt: "Draft a concise investment memo highlighting the strongest evidence and open questions",
+    title: "Research brief",
+    prompt: "Draft a concise research brief highlighting the strongest evidence and open questions",
   },
   {
     title: "Plain English",
@@ -61,8 +90,11 @@ const STARTERS = [
 ];
 
 export default function Home() {
-  const [user, setUser] = useState("");
+  const [session, setSession] = useState<Session | null>(null);
+  const [sessionError, setSessionError] = useState("");
   const [threadId, setThreadId] = useState("");
+  const user = session?.user_id ?? "";
+  const token = session?.token ?? "";
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [sources, setSources] = useState<SourceItem[]>([]);
@@ -81,8 +113,32 @@ export default function Home() {
   const scrollEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setUser(getOrCreateUserId());
     setThreadId(crypto.randomUUID());
+
+    let cancelled = false;
+    const saved = readSession();
+    async function boot() {
+      if (saved) {
+        if (cancelled) return;
+        setSession(saved);
+        const storedThreads = readStored<ThreadSummary[]>(THREADS_KEY);
+        if (Array.isArray(storedThreads)) setThreads(storedThreads);
+        const storedSources = readStored<SourceItem[]>(SOURCES_KEY);
+        if (Array.isArray(storedSources)) setSources(storedSources);
+        return;
+      }
+      // New session (first visit or expired token): old browser state belonged to the old user.
+      localStorage.removeItem(THREADS_KEY);
+      localStorage.removeItem(SOURCES_KEY);
+      try {
+        const fresh = await createSession();
+        localStorage.setItem(SESSION_KEY, JSON.stringify(fresh));
+        if (!cancelled) setSession(fresh);
+      } catch (e) {
+        if (!cancelled) setSessionError((e as Error).message);
+      }
+    }
+    void boot();
 
     const savedTheme = localStorage.getItem("rp-theme");
     if (savedTheme === "dark" || savedTheme === "light") {
@@ -93,7 +149,28 @@ export default function Home() {
     if (window.innerWidth < 1024) {
       setSidebarOpen(false);
     }
+    return () => {
+      cancelled = true;
+    };
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    try {
+      localStorage.setItem(THREADS_KEY, JSON.stringify(threads));
+    } catch {
+      /* storage full or unavailable: history stays in memory */
+    }
+  }, [threads, user]);
+
+  useEffect(() => {
+    if (!user) return;
+    try {
+      localStorage.setItem(SOURCES_KEY, JSON.stringify(sources));
+    } catch {
+      /* storage full or unavailable: source list stays in memory */
+    }
+  }, [sources, user]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -129,7 +206,7 @@ export default function Home() {
   );
 
   async function ingest(form: FormData, source: string) {
-    if (!user) return;
+    if (!user || !token) return;
     const itemId = crypto.randomUUID();
     const label = formatSourceLabel(source);
     const kind = detectSourceKind(source);
@@ -147,9 +224,12 @@ export default function Home() {
       ...prev,
     ]);
 
-    form.append("user_id", user);
     try {
-      const res = await fetch(`${API}/ingest`, { method: "POST", body: form });
+      const res = await fetch(`${API}/ingest`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+      });
       if (!res.ok) throw new Error(await errorText(res));
       const data = await res.json();
       setSources((prev) =>
@@ -157,6 +237,7 @@ export default function Home() {
           s.id === itemId
             ? {
                 ...s,
+                docId: data.doc_id,
                 source: data.source ?? source,
                 label: formatSourceLabel(data.source ?? source),
                 chunks: data.chunks ?? 0,
@@ -173,6 +254,19 @@ export default function Home() {
             : s
         )
       );
+    }
+  }
+
+  function removeSource(id: string) {
+    const target = sources.find((s) => s.id === id);
+    setSources((prev) => prev.filter((s) => s.id !== id));
+    if (target?.docId && token) {
+      void fetch(`${API}/documents/${encodeURIComponent(target.docId)}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => {
+        /* list stays in sync even if the delete request fails */
+      });
     }
   }
 
@@ -255,7 +349,13 @@ export default function Home() {
 
     let runId: string | undefined;
     try {
-      for await (const { event, data } of streamPost(API + path, body, controller.signal)) {
+      const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+      for await (const { event, data } of streamPost(
+        API + path,
+        body,
+        controller.signal,
+        headers
+      )) {
         if (event === "run") {
           runId = data.run_id;
         } else if (event === "step") {
@@ -325,7 +425,7 @@ export default function Home() {
 
   function submitPrompt() {
     const q = input.trim();
-    if (!q || busy || !user) return;
+    if (!q || busy || !user || !token) return;
     setInput("");
     setCitation(null);
     const currentThread = threadId;
@@ -333,7 +433,7 @@ export default function Home() {
       { id: crypto.randomUUID(), role: "user", text: q, timestamp: Date.now() },
       currentThread
     );
-    void runStream("/chat", { user_id: user, thread_id: currentThread, message: q }, currentThread);
+    void runStream("/chat", { thread_id: currentThread, message: q }, currentThread);
   }
 
   function handleStop() {
@@ -347,7 +447,6 @@ export default function Home() {
     void runStream(
       "/approve",
       {
-        user_id: user,
         thread_id: threadId,
         decisions: actions.map(() => decision),
       },
@@ -400,7 +499,7 @@ export default function Home() {
         sources={sources}
         onIngestUrl={handleIngestUrl}
         onIngestFile={handleIngestFile}
-        onRemoveSource={(id) => setSources((prev) => prev.filter((s) => s.id !== id))}
+        onRemoveSource={removeSource}
         threads={threads}
         activeThreadId={threadId}
         onSelectThread={selectThread}
@@ -430,9 +529,11 @@ export default function Home() {
               </div>
             )}
             <span className="topbar-context">
-              {readySources > 0
-                ? `${readySources} indexed ${readySources === 1 ? "source" : "sources"}`
-                : "Investment Research Workspace"}
+              {sessionError
+                ? `Session unavailable: ${sessionError}`
+                : readySources > 0
+                  ? `${readySources} indexed ${readySources === 1 ? "source" : "sources"}`
+                  : "Research Workspace"}
             </span>
           </div>
 
@@ -488,7 +589,7 @@ export default function Home() {
               <div className="welcome-inner">
                 <div className="welcome-badge">
                   <IconSparkle size={12} />
-                  <span>Cited Investment Research</span>
+                  <span>Cited Research Workspace</span>
                 </div>
                 <h1 className="welcome-headline">
                   What are we
@@ -496,7 +597,7 @@ export default function Home() {
                   <em>investigating</em> today?
                 </h1>
                 <p className="welcome-subtitle">
-                  Upload filings, earnings transcripts, or URLs. Ask complex questions and follow every claim straight back to its source quote.
+                  Upload PDFs, papers, or URLs. Ask complex questions and follow every claim straight back to its source quote.
                 </p>
 
                 <div className="starter-grid">
@@ -526,6 +627,7 @@ export default function Home() {
                 liveText={liveText}
                 activeCitationId={citation?.chunk_id}
                 apiBase={API}
+                authToken={token}
                 errorText={errorText}
                 onCitation={openCitation}
                 onOpenEvidence={() => {
@@ -544,7 +646,7 @@ export default function Home() {
           onSubmit={submitPrompt}
           onStop={handleStop}
           onAttachFile={handleIngestFile}
-          disabled={!user}
+          disabled={!user || !token}
           busy={busy}
           sourceCount={readySources}
         />

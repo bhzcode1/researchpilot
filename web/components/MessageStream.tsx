@@ -19,6 +19,7 @@ type MessageStreamProps = {
   liveText: string;
   activeCitationId?: string;
   apiBase: string;
+  authToken: string;
   errorText: (res: Response) => Promise<string>;
   onCitation: (c: Citation) => void;
   onOpenEvidence: () => void;
@@ -39,6 +40,7 @@ export function MessageStream({
   liveText,
   activeCitationId,
   apiBase,
+  authToken,
   errorText,
   onCitation,
   onOpenEvidence,
@@ -76,6 +78,7 @@ export function MessageStream({
                   <FeedbackBar
                     runId={msg.runId}
                     apiBase={apiBase}
+                    authToken={authToken}
                     errorText={errorText}
                   />
                 )}
@@ -221,10 +224,12 @@ function TraceSummary({ steps }: { steps: TraceEvent[] }) {
 function FeedbackBar({
   runId,
   apiBase,
+  authToken,
   errorText,
 }: {
   runId: string;
   apiBase: string;
+  authToken: string;
   errorText: (res: Response) => Promise<string>;
 }) {
   const [score, setScore] = useState<0 | 1 | null>(null);
@@ -238,7 +243,10 @@ function FeedbackBar({
     try {
       const res = await fetch(`${apiBase}/feedback`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${authToken}`,
+        },
         body: JSON.stringify({ run_id: runId, score, comment: comment.trim() || null }),
       });
       setStatus(res.ok ? "Saved" : `Error: ${await errorText(res)}`);

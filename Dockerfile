@@ -1,6 +1,7 @@
 # ResearchPilot MVP: Streamlit UI + backend in one image (Hugging Face Docker Space, port 7860).
-# Postgres (pgvector) and Redis are external: set DATABASE_URL, REDIS_URL, TAVILY_API_KEY,
-# LANGSMITH_API_KEY, OLLAMA_BASE_URL and OLLAMA_MODEL as Space secrets/variables.
+# Postgres (pgvector) and Redis are external. Set DATABASE_URL, REDIS_URL, GROQ_API_KEY (hosted
+# open-source models, default) or a plain model name + OLLAMA_BASE_URL/OLLAMA_MODEL for local
+# Ollama, plus TAVILY_API_KEY / LANGSMITH_API_KEY as needed. See .env.example.
 FROM python:3.14-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
@@ -26,4 +27,6 @@ RUN python -c "from sentence_transformers import SentenceTransformer as S; S('BA
 
 WORKDIR /home/user/app/backend
 EXPOSE 7860
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/_stcore/health', timeout=4)" || exit 1
 CMD ["streamlit", "run", "../frontend/streamlit_app.py", "--server.port=7860", "--server.address=0.0.0.0", "--server.maxUploadSize=20"]

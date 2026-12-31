@@ -56,6 +56,7 @@ jobs:
       LANGSMITH_TRACING: "true"
       LANGSMITH_PROJECT: researchpilot-nightly
       LLM_CACHE: "off" # measure the models, not the cache
+      ENABLE_RUN_PYTHON: "true" # tool-selection/trajectory datasets expect run_python
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@v4

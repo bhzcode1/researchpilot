@@ -13,16 +13,24 @@ load_dotenv()
 class Settings(BaseSettings):
     """Non-secret config. API keys stay in the environment; provider SDKs read them directly."""
 
-    # Large/small names remain as tier labels for cache and eval metadata. All chat requests use
-    # the single locally configured Ollama model below.
-    large_model: str = "qwen2.5-coder:7b"
-    small_model: str = "qwen2.5-coder:7b"
+    # Model names: a provider-prefixed name such as "groq:qwen/qwen3.8-27b" (default: hosted
+    # open-source models via an API key) is routed through init_chat_model. A plain model name
+    # such as "qwen2.5-coder:7b" uses a local Ollama server instead (optional, dev/self-hosted).
+    large_model: str = "groq:qwen/qwen3.8-27b"
+    small_model: str = "groq:qwen/qwen3.8-27b"
+    backup_model: str | None = None
     ollama_model: str = "qwen2.5-coder:7b"
     ollama_base_url: str = "http://localhost:11434"
     embedding_model: str = "huggingface:BAAI/bge-small-en-v1.5"
-    judge_model: str | None = None
+    # evals only: use a different model family than the app for the judge when reporting results
+    # (e.g. "nvidia:..." or "groq:qwen/qwen3.8-27b" while the app runs on Ollama)
+    judge_model: str | None = "groq:qwen/qwen3.8-27b"
     # tiering: the writer only formats findings into a Report; None = large_model
     writer_model: str | None = None
+
+    # run_python executes arbitrary code in the API/Streamlit host process tree. Off by default:
+    # set ENABLE_RUN_PYTHON=true only behind a real sandbox/container (see tools/python_sandbox.py).
+    enable_run_python: bool = False
 
     # researcher batches independent lookups in one turn (they run in parallel); the cap holds
     # for every agent either way
@@ -30,16 +38,25 @@ class Settings(BaseSettings):
     max_tool_calls_per_turn: int = 4
 
     # Redis LLM cache (app.core.cache): off | small (router, grading, rewrites) | all
-    # Output cap per Ollama request; enough room for the researcher's structured Report.
+    # Output cap per model request; enough room for the researcher's structured Report.
     max_output_tokens: int = 8192
     llm_cache: Literal["off", "small", "all"] = "off"
     llm_cache_ttl_s: int = 24 * 3600
-    # Ollama runs locally, so model inference has no per-token provider charge.
+    # USD per 1M tokens for cost tracking: {"model-name": {"input": 0.1, "output": 0.2}}.
+    # Empty = cost reported as 0 (local Ollama or free tiers).
     model_prices: dict[str, dict[str, float]] = {}
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot"
     redis_url: str = "redis://localhost:6379/0"
     daily_token_budget_per_user: int = 200_000
+    # API auth: HMAC secret for anonymous signed session tokens. Set SECRET_KEY in production;
+    # empty = random per-process key (tokens invalidate on restart, fine for local dev).
+    secret_key: str = ""
+    auth_token_ttl_s: int = 30 * 24 * 3600
+    # Per-identity fixed-window limits (Redis). 0 disables a limiter.
+    session_rate_limit_per_minute: int = 10
+    chat_rate_limit_per_minute: int = 30
+    ingest_rate_limit_per_minute: int = 10
     # injection guard + PII redaction of tool results (E8 compares off vs on)
     guardrails: bool = True
     # MultiServerMCPClient config as JSON (see app.tools.mcp); its tools go to the researcher

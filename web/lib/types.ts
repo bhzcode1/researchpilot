@@ -44,6 +44,7 @@ export type SourceKind = "pdf" | "web" | "youtube" | "github";
 
 export type SourceItem = {
   id: string;
+  docId?: string;
   source: string;
   label: string;
   kind: SourceKind;
