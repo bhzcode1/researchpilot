@@ -195,8 +195,9 @@ def documents(user_id: CurrentUser):
         with sql_engine().connect() as conn:
             rows = conn.execute(
                 sa.text(
-                    f"SELECT doc_id, min(source) AS source, count(*) AS chunks FROM {TABLE} "
-                    "WHERE user_id = :u GROUP BY doc_id ORDER BY min(source)"
+                    f"SELECT doc_id, min(langchain_metadata ->> 'source') AS source, "
+                    f"count(*) AS chunks FROM {TABLE} WHERE user_id = :u "
+                    "GROUP BY doc_id ORDER BY min(langchain_metadata ->> 'source')"
                 ),
                 {"u": user_id},
             ).all()
