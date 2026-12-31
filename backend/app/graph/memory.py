@@ -16,7 +16,8 @@ PREFS = "prefs"
 def new_pool(max_size: int = 10) -> ConnectionPool:
     url = get_settings().database_url.replace("postgresql+psycopg://", "postgresql://", 1)
     # autocommit + dict rows + no prepared statements: what the langgraph Postgres classes need
-    kwargs = {"autocommit": True, "prepare_threshold": 0, "row_factory": dict_row}
+    # (None disables; 0 would prepare immediately and break behind transaction poolers)
+    kwargs = {"autocommit": True, "prepare_threshold": None, "row_factory": dict_row}
     # Neon suspends an idle database and drops its connections (AdminShutdown on the next query):
     # test each connection on checkout, and retire idle ones before Neon's 5-minute suspend
     return ConnectionPool(
