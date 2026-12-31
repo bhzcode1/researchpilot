@@ -11,6 +11,7 @@ from app.core.llm import is_provider_model
 _PROVIDER_KEYS = {
     "groq": ("GROQ_API_KEY",),
     "nvidia": ("NVIDIA_API_KEY",),
+    "openrouter": ("OPENROUTER_API_KEY",),
     "google_genai": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
     "google": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
     "gemini": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
