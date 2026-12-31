@@ -118,7 +118,8 @@ Ollama model) are reachable and 503 otherwise.
 1. **Vercel frontend:** import this GitHub repo, set **Root Directory** to `web/`, keep the
    Next.js preset/default build command, and deploy once to get the production domain.
 2. **Render data services:** create a PostgreSQL database with the `pgvector` extension available
-   (or run `CREATE EXTENSION IF NOT EXISTS vector;` once). Create a Redis/Key Value instance.
+   (or run `CREATE EXTENSION IF NOT EXISTS vector;` once). Redis is optional (used for LLM cache
+   and rate limiting); if you don't provision Redis, set `REDIS_URL=` (empty).
    The API normalizes `postgres://` / `postgresql://` URLs to the psycopg 3 SQLAlchemy driver.
 3. **Render API:** create a new **Web Service** from this GitHub repo using **Docker**.
    - Dockerfile path: `./Dockerfile.api`

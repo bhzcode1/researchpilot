@@ -38,6 +38,8 @@ def check_redis() -> bool:
         import redis
 
         s = get_settings()
+        if not s.redis_url.strip():
+            return True  # Redis is optional (caching/rate limiting disabled)
         client = redis.Redis.from_url(s.redis_url, socket_timeout=1, socket_connect_timeout=1)
         return bool(client.ping())
     except Exception:

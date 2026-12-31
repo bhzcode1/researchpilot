@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     model_prices: dict[str, dict[str, float]] = {}
 
     database_url: str = "postgresql+psycopg://postgres:postgres@localhost:5432/researchpilot"
+    # Optional: leave empty to disable Redis-backed caching/rate limiting.
     redis_url: str = "redis://localhost:6379/0"
 
     @field_validator("database_url", mode="before")

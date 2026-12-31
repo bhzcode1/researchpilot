@@ -9,16 +9,17 @@ from app.core.config import get_settings
 
 
 @lru_cache
-def _client() -> redis.Redis:
-    return redis.Redis.from_url(
-        get_settings().redis_url, socket_connect_timeout=0.5, socket_timeout=0.5
-    )
+def _client() -> redis.Redis | None:
+    url = get_settings().redis_url.strip()
+    if not url:
+        return None
+    return redis.Redis.from_url(url, socket_connect_timeout=0.5, socket_timeout=0.5)
 
 
 def allow(scope: str, identity: str, limit: int, window_s: int = 60) -> bool:
     """Count one hit for ``scope:identity`` in the current window; False when over ``limit``.
 
-    A limit <= 0 disables the check. Redis errors never block a request.
+    A limit <= 0 or missing Redis disables the check. Redis errors never block a request.
     """
     if limit <= 0:
         return True
@@ -26,6 +27,8 @@ def allow(scope: str, identity: str, limit: int, window_s: int = 60) -> bool:
     key = f"ratelimit:{scope}:{identity}:{bucket}"
     try:
         client = _client()
+        if client is None:
+            return True
         n = client.incr(key)
         if n == 1:
             client.expire(key, window_s + 1)
