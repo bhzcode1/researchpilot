@@ -1100,6 +1100,10 @@ a:focus-visible,
   color: #9db2ff;
   flex: none;
 }
+.panel-list .source-badge.kind-web { color: #6ea8ff; }
+.panel-list .source-badge.kind-github { color: #d6d6d6; }
+.panel-list .source-badge.kind-youtube { color: #ff8a8a; }
+.panel-list .source-badge.kind-pdf { color: #9db2ff; }
 .panel-list .source-title {
   font-size: 12px;
   color: #d6d6d6;
@@ -1349,6 +1353,10 @@ a:focus-visible,
   background: #222;
   color: #9db2ff;
 }
+.source-badge.kind-web { color: #6ea8ff; }
+.source-badge.kind-github { color: #d6d6d6; }
+.source-badge.kind-youtube { color: #ff8a8a; }
+.source-badge.kind-pdf { color: #9db2ff; }
 
 .thread-item {
   border-radius: 8px;

@@ -6,8 +6,6 @@ import {
   BrandMark,
   IconAlert,
   IconCheck,
-  IconFileText,
-  IconGlobe,
   IconLink,
   IconLoader,
   IconMessage,
@@ -15,6 +13,7 @@ import {
   IconSidebarLeft,
   IconUpload,
   IconX,
+  SourceKindGlyph,
 } from "./Icons";
 
 type SidebarProps = {
@@ -101,9 +100,9 @@ export function Sidebar({
         <div className="sidebar-scroll">
           <section className="sidebar-section">
             <div className="section-head">
-              <span className="section-label">Working set</span>
-              <span className="section-count" title={`${readyCount} ready sources`}>
-                {readyCount}/{sources.length}
+              <span className="section-label">Knowledge base</span>
+              <span className="section-count" title={`${readyCount} of ${sources.length} sources indexed for retrieval`}>
+                {readyCount}/{sources.length} indexed
               </span>
             </div>
 
@@ -115,7 +114,7 @@ export function Sidebar({
                   type="url"
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
-                  placeholder="Paste PDF or web URL…"
+                  placeholder="Paste URL — web, PDF, GitHub, or YouTube…"
                   disabled={!user}
                   aria-label="Source URL"
                 />
@@ -123,7 +122,8 @@ export function Sidebar({
                   type="submit"
                   className="url-add-btn"
                   disabled={!url.trim() || !user}
-                  aria-label="Add source URL"
+                  aria-label="Ingest source URL"
+                  title="Index this URL into the knowledge base"
                 >
                   <IconPlus size={14} />
                 </button>
@@ -141,7 +141,7 @@ export function Sidebar({
               onClick={() => user && fileRef.current?.click()}
               role="button"
               tabIndex={0}
-              aria-label="Upload PDF document"
+              aria-label="Upload PDF to index"
               onKeyDown={(e) => {
                 if ((e.key === "Enter" || e.key === " ") && user) {
                   e.preventDefault();
@@ -165,8 +165,8 @@ export function Sidebar({
                 <IconUpload size={15} />
               </span>
               <span className="dropzone-copy">
-                <strong>{dragging ? "Release to upload PDF" : "Upload filings & PDFs"}</strong>
-                <small>Drop or browse · up to 20 MB</small>
+                <strong>{dragging ? "Release to index PDF" : "Upload a PDF"}</strong>
+                <small>Drop or browse · chunked & embedded for retrieval (≤ 20 MB)</small>
               </span>
             </div>
 
@@ -174,12 +174,8 @@ export function Sidebar({
               <ul className="source-list">
                 {sources.map((item) => (
                   <li key={item.id} className={`source-item is-${item.status}`}>
-                    <span className={`source-badge kind-${item.kind}`}>
-                      {item.kind === "pdf" ? (
-                        <IconFileText size={13} />
-                      ) : (
-                        <IconGlobe size={13} />
-                      )}
+                    <span className={`source-badge kind-${item.kind}`} title={item.kind.toUpperCase()}>
+                      <SourceKindGlyph kind={item.kind} size={13} />
                     </span>
                     <div className="source-meta">
                       <span className="source-title" title={item.source}>
@@ -212,7 +208,8 @@ export function Sidebar({
               </ul>
             ) : (
               <p className="sidebar-empty">
-                Add 10-Ks, earnings PDFs, or research links to ground every answer in citations.
+                Add PDFs, web pages, GitHub repos, or YouTube videos. ResearchPilot chunks and
+                indexes them so answers are grounded in cited source passages.
               </p>
             )}
           </section>

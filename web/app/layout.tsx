@@ -3,8 +3,9 @@ import "./globals.css";
 import "./reference.css";
 
 export const metadata: Metadata = {
-  title: "ResearchPilot — AI Research Assistant",
-  description: "Upload documents and sources, stream agentic analysis, and inspect cited research reports.",
+  title: "ResearchPilot — RAG Research Assistant",
+  description:
+    "Index PDFs, web pages, GitHub repos, and YouTube transcripts. Ask questions and get citation-grounded reports from hybrid RAG retrieval.",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

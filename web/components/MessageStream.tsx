@@ -137,7 +137,7 @@ function LiveStreamCard({ trail, liveText }: { trail: TraceEvent[]; liveText: st
             <div className="live-header">
               <div className="live-title-group">
                 <span className="live-dot" />
-                <strong>Researching your working set</strong>
+                <strong>Researching your knowledge base</strong>
               </div>
               <span className="live-stage-label">
                 {ROUTE_NAMES[active ?? "supervisor"] ?? "Working"}
@@ -171,7 +171,7 @@ function LiveStreamCard({ trail, liveText }: { trail: TraceEvent[]; liveText: st
               ) : (
                 <div className="thinking-skeleton">
                   <span className="live-placeholder">
-                    Analyzing sources
+                    Retrieving relevant chunks
                     <span className="typing-dots" aria-hidden="true">
                       <i />
                       <i />

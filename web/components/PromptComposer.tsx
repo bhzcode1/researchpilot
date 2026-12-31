@@ -58,7 +58,7 @@ export function PromptComposer({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="Ask anything about your sources…"
+          placeholder="Ask a question — answers are grounded in your indexed sources…"
           maxLength={4000}
           disabled={disabled || busy}
           aria-label="Research prompt"
@@ -126,7 +126,7 @@ export function PromptComposer({
         </div>
       </form>
       <p className="composer-disclaimer">
-        Grounded in your uploaded sources · Verify citations before acting on research.
+        Hybrid retrieval over your indexed sources · Every claim cites its source chunk.
       </p>
     </div>
   );

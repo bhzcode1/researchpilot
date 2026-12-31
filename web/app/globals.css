@@ -541,9 +541,17 @@ a:focus-visible,
   color: var(--accent);
 }
 
-.source-badge.kind-web,
+.source-badge.kind-web {
+  color: #3b82f6;
+}
 .source-badge.kind-github {
-  color: var(--ok);
+  color: #d4d4d4;
+}
+.source-badge.kind-youtube {
+  color: #ff6b6b;
+}
+.source-badge.kind-pdf {
+  color: var(--accent);
 }
 
 .source-meta {

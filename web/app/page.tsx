@@ -8,15 +8,15 @@ import {
   IconBookOpen,
   IconChevronRight,
   IconDatabase,
-  IconFileText,
   IconGitBranch,
-  IconGlobe,
   IconGrid,
   IconHistory,
   IconMessage,
   IconSearch,
   IconSidebarLeft,
   IconSparkle,
+  IconTable,
+  SourceKindGlyph,
 } from "../components/Icons";
 import { InvestigationRail } from "../components/InvestigationRail";
 import { MessageStream } from "../components/MessageStream";
@@ -89,26 +89,32 @@ function formatWhen(ts: number): string {
 const STARTERS = [
   {
     title: "Compare sources",
-    hint: "Cross-check evidence",
-    prompt: "Compare the key claims and methods across my uploaded sources",
+    hint: "Cross-document synthesis",
+    prompt:
+      "Compare the key claims and methods across my indexed sources, and cite the source for each point",
     tone: "ico-blue",
     icon: IconBookOpen,
   },
   {
     title: "Cited summary",
-    hint: "Synthesize findings",
-    prompt: "Summarize the main findings, trade-offs, and open questions with exact citations",
+    hint: "Findings with quotes",
+    prompt:
+      "Summarize the main findings, trade-offs and open questions from my sources, with an exact citation for every claim",
     tone: "ico-violet",
     icon: IconSparkle,
   },
   {
-    title: "Research brief",
-    hint: "Draft a brief",
-    prompt: "Draft a concise research brief highlighting the strongest evidence and open questions",
+    title: "Comparison table",
+    hint: "Structured report",
+    prompt:
+      "Build a comparison table of the key points across my sources, with a citation for each row",
     tone: "ico-indigo",
-    icon: IconFileText,
+    icon: IconTable,
   },
 ];
+
+/** The four graph nodes in backend/app/graph; shown in the status pill tooltip. */
+const AGENT_PIPELINE = "Supervisor → Researcher → Analyst → Writer";
 
 export default function Home() {
   const [session, setSession] = useState<Session | null>(null);
@@ -186,6 +192,53 @@ export default function Home() {
       /* storage full or unavailable: source list stays in memory */
     }
   }, [sources, user]);
+
+  // Hydrate the knowledge base from GET /documents: the server is the source of
+  // truth for indexed chunks, so sources ingested in another tab or an older
+  // browser state still appear. Fail silently when the document store is absent.
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    async function hydrateDocuments() {
+      try {
+        const res = await fetch(`${API}/documents`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const docs = (await res.json()) as Array<{
+          doc_id: string;
+          source: string;
+          chunks: number;
+        }>;
+        if (!Array.isArray(docs) || cancelled) return;
+        setSources((prev) => {
+          const knownDocIds = new Set(
+            prev.map((s) => s.docId).filter((x): x is string => Boolean(x))
+          );
+          const knownSources = new Set(prev.map((s) => s.source));
+          const extras: SourceItem[] = docs
+            .filter((d) => !knownDocIds.has(d.doc_id) && !knownSources.has(d.source))
+            .map((d) => ({
+              id: d.doc_id,
+              docId: d.doc_id,
+              source: d.source,
+              label: formatSourceLabel(d.source),
+              kind: detectSourceKind(d.source),
+              chunks: d.chunks ?? 0,
+              status: "ready" as const,
+              addedAt: Date.now(),
+            }));
+          return extras.length ? [...prev, ...extras] : prev;
+        });
+      } catch {
+        /* API offline or document store unavailable: local source list still works */
+      }
+    }
+    void hydrateDocuments();
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
@@ -509,6 +562,7 @@ export default function Home() {
       .flatMap((t) => [...t.msgs].reverse())
       .find((m) => m.report)?.report;
   const readySources = sources.filter((s) => s.status === "ready").length;
+  const indexedChunks = sources.reduce((sum, s) => sum + (s.chunks ?? 0), 0);
   const query = search.trim().toLowerCase();
   const filteredThreads = query
     ? threads.filter(
@@ -615,7 +669,7 @@ export default function Home() {
                 ? "Overview"
                 : showThread
                   ? "Research Thread"
-                  : "AI Assistant"}
+                  : "New Research"}
             </span>
             {sessionError && (
               <span className="crumb-error" role="alert">
@@ -632,7 +686,7 @@ export default function Home() {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search conversations…"
-                aria-label="Search conversations and sources"
+                aria-label="Search conversation titles and messages"
               />
             </label>
             <button
@@ -691,9 +745,24 @@ export default function Home() {
               Overview
             </button>
           </div>
-          <div className={`agents ${busy ? "is-live" : ""}`} role="status" aria-live="polite">
+          <div
+            className={`agents ${busy ? "is-live" : ""}`}
+            role="status"
+            aria-live="polite"
+            title={
+              busy
+                ? `${AGENT_PIPELINE} — streaming live agent steps`
+                : `Hybrid vector + BM25 retrieval · ${AGENT_PIPELINE}`
+            }
+          >
             <span className="dot" />
-            <span>{busy ? "AI Agents Running" : "Research Agents Ready"}</span>
+            <span className="agents-label">
+              {busy
+                ? "Research steps"
+                : readySources > 0
+                  ? "Sources indexed"
+                  : "Knowledge base empty"}
+            </span>
             <span className="count">{busy ? Math.max(trail.length, 1) : readySources}</span>
           </div>
         </div>
@@ -702,17 +771,20 @@ export default function Home() {
           {mode === "overview" ? (
             <section className="overview-stage" aria-label="Workspace overview">
               <div className="overview-inner">
-                <p className="greet">Workspace overview</p>
-                <h1 className="title">Your research at a glance</h1>
+                <p className="greet">Knowledge base overview</p>
+                <h1 className="title">Your RAG workspace at a glance</h1>
                 <p className="sub">
-                  Sources, conversations and the latest cited findings in this session.
+                  Indexed sources, research threads and the latest citation-verified report.
+                  Retrieval runs over this session&apos;s working set only.
                 </p>
 
                 <div className="stat-grid">
                   <div className="stat-card">
                     <span>Indexed sources</span>
                     <strong>{readySources}</strong>
-                    <small>{sources.length} in working set</small>
+                    <small>
+                      {sources.length} in working set · {indexedChunks.toLocaleString()} chunks (vector + BM25)
+                    </small>
                   </div>
                   <div className="stat-card">
                     <span>Research threads</span>
@@ -722,14 +794,18 @@ export default function Home() {
                   <div className="stat-card">
                     <span>Latest findings</span>
                     <strong>{latestReport?.findings.length ?? 0}</strong>
-                    <small>{latestReport ? "in most recent report" : "no report yet"}</small>
+                    <small>
+                      {latestReport
+                        ? `in “${latestReport.title.slice(0, 28)}${latestReport.title.length > 28 ? "…" : ""}”`
+                        : "no cited report yet"}
+                    </small>
                   </div>
                 </div>
 
                 <div className="overview-cols">
                   <section className="panel">
                     <div className="panel-head">
-                      <h2>Working set</h2>
+                      <h2>Indexed sources</h2>
                       <button
                         type="button"
                         className="panel-link"
@@ -743,11 +819,7 @@ export default function Home() {
                         {sources.slice(0, 6).map((s) => (
                           <li key={s.id}>
                             <span className={`source-badge kind-${s.kind}`}>
-                              {s.kind === "pdf" ? (
-                                <IconFileText size={13} />
-                              ) : (
-                                <IconGlobe size={13} />
-                              )}
+                              <SourceKindGlyph kind={s.kind} size={13} />
                             </span>
                             <div className="source-meta">
                               <span className="source-title" title={s.source}>
@@ -764,8 +836,8 @@ export default function Home() {
                       </ul>
                     ) : (
                       <p className="panel-empty">
-                        No sources yet. Upload a PDF or add a URL from the sources panel to ground
-                        answers in citations.
+                        No sources indexed yet. Add a PDF, web page, GitHub repo, or YouTube link
+                        from the sources panel — answers will be grounded in cited chunks.
                       </p>
                     )}
                   </section>
@@ -854,9 +926,11 @@ export default function Home() {
                   />
                 </div>
                 <p className="greet">{greeting}</p>
-                <h1 className="title">What&apos;s on your mind?</h1>
+                <h1 className="title">Ask your sources</h1>
                 <p className="sub">
-                  Get cited answers from your own sources — smarter research, grounded in evidence.
+                  Hybrid vector + BM25 retrieval over your PDFs, web pages, GitHub repos and
+                  YouTube transcripts — every finding is cited to its source chunk, and questions
+                  the sources can&apos;t answer are refused.
                 </p>
 
                 <div className="hero-composer">
@@ -932,7 +1006,7 @@ export default function Home() {
                     <p className="recent-empty">
                       {query
                         ? `No conversations match “${search.trim()}”.`
-                        : "Your conversations will appear here after your first question."}
+                        : "Your research threads will appear here after your first cited answer."}
                     </p>
                   )}
                 </section>
