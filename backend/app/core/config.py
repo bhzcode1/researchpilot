@@ -1,11 +1,12 @@
 """App settings, loaded once from environment variables (and the repo-root .env)."""
 
+import json
 from functools import lru_cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from pydantic import field_validator
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, NoDecode
 
 # Export .env into os.environ so provider SDKs and LangSmith find their API keys too.
 load_dotenv()
@@ -72,8 +73,24 @@ class Settings(BaseSettings):
     guardrails: bool = True
     # MultiServerMCPClient config as JSON (see app.tools.mcp); its tools go to the researcher
     mcp_servers: dict[str, dict] = {}
-    # origins the Next.js frontend is served from, as a JSON list
-    cors_origins: list[str] = ["http://localhost:3000"]
+    # origins the Next.js frontend is served from: JSON list, comma-separated URLs, or empty
+    cors_origins: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, value: object) -> object:
+        if value is None or value == "":
+            return ["http://localhost:3000"]
+        if isinstance(value, list):
+            return value
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return ["http://localhost:3000"]
+            if raw.startswith("["):
+                return json.loads(raw)
+            return [origin.strip() for origin in raw.split(",") if origin.strip()]
+        return value
 
 
 @lru_cache
