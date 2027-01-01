@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     ollama_model: str = "qwen2.5-coder:7b"
     ollama_base_url: str = "http://localhost:11434"
     embedding_model: str = "huggingface:BAAI/bge-small-en-v1.5"
+    # chunks embedded at once by a local model. Peak memory grows with it: at 32 (the library
+    # default) one 26-page paper needed 1.3 GB and got a 1 GB server killed; at 4, 0.85 GB.
+    embedding_batch_size: int = 4
     # evals only: use a different model family than the app for the judge when reporting results
     # (e.g. "nvidia:..." or "groq:qwen/qwen3.8-27b" while the app runs on Ollama)
     judge_model: str | None = "groq:qwen/qwen3.8-27b"
