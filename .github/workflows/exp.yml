@@ -35,17 +35,5 @@ jobs:
             echo "exit ${PIPESTATUS[0]}"; db=$((db+1))
           }
           go 1g 1 one
-          go 1g 1 long
           go 1g 1 two
           go 1g 1 three
-          go 1g 1 one disabled
-  search:
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    defaults: {run: {working-directory: backend}}
-    services: *svc
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v6
-      - run: uv sync --frozen
-      - run: uv run python -m exp.search
