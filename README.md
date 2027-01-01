@@ -137,7 +137,9 @@ Key environment variables (see [.env.example](.env.example) for the full list):
 | `LARGE_MODEL` / `SMALL_MODEL` | Provider-prefixed chat models | `groq:qwen/qwen3.8-27b` |
 | `GROQ_API_KEY` / `NVIDIA_API_KEY` / `OPENROUTER_API_KEY` | Provider keys (server-side only) | — |
 | `DATABASE_URL` | Postgres URL; `postgres://` and `postgresql://` are normalized to psycopg | local Postgres |
-| `REDIS_URL` | Optional Redis URL; blank/`disabled` turns cache + rate limits off | local Redis |
+| `REDIS_URL` | Optional Redis URL; blank/`disabled` turns the cache off and keeps limits in memory (single worker only) | local Redis |
+| `DAILY_TOKEN_BUDGET_PER_USER` / `DAILY_TOKEN_BUDGET_TOTAL` | Daily token caps per session and for the whole app (`0` = no app-wide cap) | `200000` / `2000000` |
+| `CLIENT_IP_HEADER` | Header your proxy sets to the visitor's IP, for per-visitor session limits (`X-Real-IP` on Railway) | — |
 | `SECRET_KEY` | HMAC secret for session tokens; set a long random value in production | random per process |
 | `CORS_ORIGINS` | JSON list or comma-separated frontend origins | `["http://localhost:3000"]` |
 | `LLM_CACHE` | `off` \| `small` \| `all` exact-match Redis LLM cache | `off` |

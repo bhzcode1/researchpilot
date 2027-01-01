@@ -62,12 +62,18 @@ class Settings(BaseSettings):
         return value
 
     daily_token_budget_per_user: int = 200_000
+    # all users together, so new anonymous sessions can't run up the bill; 0 = no cap
+    daily_token_budget_total: int = 2_000_000
     # API auth: HMAC secret for anonymous signed session tokens. Set SECRET_KEY in production;
     # empty = random per-process key (tokens invalidate on restart, fine for local dev).
     secret_key: str = ""
     auth_token_ttl_s: int = 30 * 24 * 3600
     # Per-identity fixed-window limits (Redis). 0 disables a limiter.
     session_rate_limit_per_minute: int = 10
+    # header your proxy sets to the visitor's IP (e.g. "X-Real-IP"). Empty = the connection's IP,
+    # which behind a proxy is the proxy's. Only set it if clients can't reach the app directly:
+    # they could fake the header.
+    client_ip_header: str = ""
     chat_rate_limit_per_minute: int = 30
     ingest_rate_limit_per_minute: int = 10
     # injection guard + PII redaction of tool results (E8 compares off vs on)

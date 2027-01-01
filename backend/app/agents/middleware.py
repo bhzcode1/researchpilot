@@ -16,9 +16,11 @@ from langchain.agents.middleware import (
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.runtime import Runtime
 
+from app.core import ratelimit
 from app.core.schemas import UserContext
 
 BUDGET_REACHED = "You have used today's token budget. Please try again tomorrow."
+TOTAL_BUDGET_REACHED = "ResearchPilot has reached its daily limit. Please try again tomorrow."
 
 
 def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inner=()):
@@ -28,7 +30,9 @@ def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inn
     """
     fallback = [ModelFallbackMiddleware(s.backup_model)] if model is None and s.backup_model else []
     return [
-        TokenBudgetMiddleware(s.daily_token_budget_per_user, redis_client),
+        TokenBudgetMiddleware(
+            s.daily_token_budget_per_user, redis_client, s.daily_token_budget_total
+        ),
         *inner,
         *([HumanInTheLoopMiddleware(interrupt_on=interrupt_on)] if interrupt_on else []),
         # after HITL in the list = its after_model runs first: a blocked call never reaches the
@@ -45,37 +49,35 @@ def agent_middleware(s, model=None, redis_client=None, *, interrupt_on=None, inn
 
 
 class TokenBudgetMiddleware(AgentMiddleware[AgentState, UserContext]):
-    """Per-user daily token budget, counted in Redis. Stops the agent before a model call once
-    the user's total for the UTC day reaches `daily_budget`.
+    """Daily token budgets, per user and for the whole app. Stops the agent before a model call
+    once either total for the UTC day is reached. The app-wide one bounds the bill: sessions are
+    anonymous, so anyone can start a new one with a fresh per-user budget. 0 disables it.
 
-    shortcut: counts only the agent's own model calls (not summarization or multi-query calls),
-    and a run can overshoot by its in-flight calls; count in the LLM factory if that matters.
+    shortcut: counts only the agents' own model calls (not the supervisor, summarization or
+    multi-query calls), and a run can overshoot by its in-flight calls; count in the LLM factory
+    if that matters.
     """
 
-    def __init__(self, daily_budget: int, redis_client=None):
+    def __init__(self, daily_budget: int, redis_client=None, total_budget: int = 0):
         super().__init__()
         self.daily_budget = daily_budget
-        self._redis = redis_client
-
-    @property
-    def redis(self):
-        if self._redis is None:
-            import redis
-
-            from app.core.config import get_settings
-
-            self._redis = redis.Redis.from_url(get_settings().redis_url)
-        return self._redis
+        self.total_budget = total_budget
+        self._redis = redis_client  # tests; None = the app's counters
 
     @staticmethod
     def key(user_id: str) -> str:
         return f"tokens:{user_id}:{datetime.now(UTC).date().isoformat()}"
 
+    @staticmethod
+    def total_key() -> str:
+        return f"tokens-total:{datetime.now(UTC).date().isoformat()}"
+
     @hook_config(can_jump_to=["end"])
     def before_model(self, state: AgentState, runtime: Runtime[UserContext]) -> dict | None:
-        used = int(self.redis.get(self.key(runtime.context.user_id)) or 0)
-        if used >= self.daily_budget:
+        if ratelimit.used(self.key(runtime.context.user_id), self._redis) >= self.daily_budget:
             return {"messages": [AIMessage(BUDGET_REACHED)], "jump_to": "end"}
+        if self.total_budget and ratelimit.used(self.total_key(), self._redis) >= self.total_budget:
+            return {"messages": [AIMessage(TOTAL_BUDGET_REACHED)], "jump_to": "end"}
         return None
 
     def after_model(self, state: AgentState, runtime: Runtime[UserContext]) -> dict | None:
@@ -84,9 +86,8 @@ class TokenBudgetMiddleware(AgentMiddleware[AgentState, UserContext]):
         ai = next((m for m in reversed(state["messages"]) if isinstance(m, AIMessage)), None)
         tokens = ((ai and ai.usage_metadata) or {}).get("total_tokens", 0)
         if tokens and not ai.response_metadata.get("cache_hit"):  # LLM-cache hits are free
-            key = self.key(runtime.context.user_id)
-            self.redis.incrby(key, tokens)
-            self.redis.expire(key, 2 * 24 * 3600)
+            for key in (self.key(runtime.context.user_id), self.total_key()):
+                ratelimit.add(key, tokens, 2 * 24 * 3600, self._redis)
         return None
 
 

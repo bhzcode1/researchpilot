@@ -120,23 +120,26 @@ def test_web_page_language_metadata_is_not_treated_as_code():
 
 
 @pytest.mark.parametrize(
-    ("content_type", "loader"),
-    [("application/pdf", "PyPDFLoader"), ("text/html; charset=utf-8", "WebBaseLoader")],
+    ("url", "content_type"),
+    [
+        ("https://arxiv.org/pdf/2106.09685", "application/pdf"),
+        ("https://example.com/a.pdf", "application/octet-stream"),
+    ],
 )
-def test_url_without_pdf_extension_is_routed_by_content_type(monkeypatch, content_type, loader):
-    monkeypatch.setattr(
-        loaders.requests,
-        "head",
-        lambda *a, **k: SimpleNamespace(headers={"content-type": content_type}),
-    )
-    used = []
-    for name in ("PyPDFLoader", "WebBaseLoader"):
-        monkeypatch.setattr(
-            loaders,
-            name,
-            lambda src, name=name: SimpleNamespace(
-                load=lambda: used.append(name) or [Document("x")]
-            ),
-        )
-    loaders.load("https://arxiv.org/pdf/2106.09685")
-    assert used == [loader]
+def test_pdf_urls_are_read_as_pdfs(monkeypatch, url, content_type):
+    monkeypatch.setattr(loaders, "_get", lambda u: (b"%PDF", {"content-type": content_type}))
+    read = []
+
+    def pdf_loader(path):
+        read.append(open(path, "rb").read())
+        return SimpleNamespace(load=lambda: [Document("x")])
+
+    monkeypatch.setattr(loaders, "PyPDFLoader", pdf_loader)
+    assert loaders.load(url)[0].page_content == "x" and read == [b"%PDF"]
+
+
+def test_web_pages_are_read_as_text_in_their_own_charset(monkeypatch):
+    body = "<html><body><p>Caf\u00e9   menu</p></body></html>".encode("latin-1")
+    headers = {"content-type": "text/html; charset=iso-8859-1"}
+    monkeypatch.setattr(loaders, "_get", lambda u: (body, headers))
+    assert loaders.load("https://example.com/")[0].page_content == "Caf\u00e9 menu"

@@ -7,15 +7,20 @@ pipeline stores as the chunk's citation source instead of the source the user ga
 import io
 import os
 import re
+import tempfile
 import zipfile
-from pathlib import PurePosixPath
+from collections.abc import Mapping
+from email.message import Message
+from pathlib import Path, PurePosixPath
 
-os.environ.setdefault("USER_AGENT", "researchpilot/0.1")  # WebBaseLoader warns without one
+from bs4 import BeautifulSoup
+from langchain_community.document_loaders import PyPDFLoader
+from langchain_core.documents import Document
+from langchain_text_splitters import Language
 
-import requests  # noqa: E402
-from langchain_community.document_loaders import PyPDFLoader, WebBaseLoader  # noqa: E402
-from langchain_core.documents import Document  # noqa: E402
-from langchain_text_splitters import Language  # noqa: E402
+from app.ingest.safe_http import public_session
+
+HEADERS = {"User-Agent": os.environ.get("USER_AGENT", "researchpilot/0.1")}
 
 GITHUB = re.compile(r"^https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?(?:/tree/([^/?#]+))?/?$")
 YOUTUBE = re.compile(
@@ -32,7 +37,7 @@ CODE_LANGUAGES = {
 }  # fmt: skip
 PLAIN_TEXT = {".txt", ".toml", ".yaml", ".yml", ".cfg", ".ini"}
 SKIP_DIRS = {"node_modules", "vendor", "third_party", "dist", "build", "__pycache__"}
-MAX_ZIP_BYTES = 50_000_000  # whole archive
+MAX_DOWNLOAD_BYTES = 50_000_000  # one PDF, web page or repo archive
 MAX_FILE_BYTES = 200_000  # bigger files are usually generated or minified
 MAX_FILES = 2000
 TRANSCRIPT_WINDOW = 1000  # max chars per Document (= chunk size, so windows stay whole)
@@ -44,10 +49,10 @@ def load(source: str) -> list[Document]:
         return load_github(*m.groups())
     if m := YOUTUBE.match(source):
         return load_youtube(m.group(1))
-    if source.lower().endswith(".pdf") or _is_pdf_url(source):
+    if source.lower().startswith(("http://", "https://")):
+        docs = _load_url(source)
+    elif source.lower().endswith(".pdf"):
         docs = PyPDFLoader(source).load()
-    elif source.startswith(("http://", "https://")):
-        docs = WebBaseLoader(source).load()
     elif source.lower().endswith((".md", ".txt")):  # local only: the API takes PDF uploads
         with open(source, encoding="utf-8") as f:
             docs = [Document(f.read(), metadata={"source": source})]
@@ -61,27 +66,35 @@ def load(source: str) -> list[Document]:
     return [d for d in docs if d.page_content]
 
 
-def _is_pdf_url(source: str) -> bool:
-    """A URL that serves a PDF without ending in .pdf (arxiv.org/pdf/2106.09685): read as a web
-    page, its bytes went in as text and Postgres rejected the NULs."""
-    if not source.startswith(("http://", "https://")):
-        return False
-    try:
-        r = requests.head(source, allow_redirects=True, timeout=15)
-    except requests.RequestException:
-        return False  # let the web loader report the real error
-    return r.headers.get("content-type", "").split(";")[0].strip().lower() == "application/pdf"
+def _load_url(url: str) -> list[Document]:
+    """A PDF or a web page. Routed by content type too: arxiv.org/pdf/2106.09685 is a PDF, and read
+    as a web page its bytes went in as text and Postgres rejected the NULs."""
+    body, headers = _get(url)
+    mime = Message()
+    mime["content-type"] = headers.get("content-type", "")
+    if url.lower().endswith(".pdf") or mime.get_content_type() == "application/pdf":
+        with tempfile.TemporaryDirectory() as tmp:  # PyPDFLoader reads paths
+            path = Path(tmp) / "download.pdf"
+            path.write_bytes(body)
+            return PyPDFLoader(str(path)).load()
+    soup = BeautifulSoup(body, "html.parser", from_encoding=mime.get_content_charset())
+    return [Document(soup.get_text(), metadata={"source": url})]
 
 
-def _download(url: str) -> bytes:
-    with requests.get(url, stream=True, timeout=60) as r:
+def _get(url: str) -> tuple[bytes, Mapping[str, str]]:
+    """Body and headers of a public URL."""
+    with public_session() as s, s.get(url, stream=True, timeout=60, headers=HEADERS) as r:
         r.raise_for_status()
         body = io.BytesIO()
         for part in r.iter_content(1 << 20):
             body.write(part)
-            if body.tell() > MAX_ZIP_BYTES:
-                raise ValueError(f"{url} is larger than {MAX_ZIP_BYTES // 1_000_000} MB")
-    return body.getvalue()
+            if body.tell() > MAX_DOWNLOAD_BYTES:
+                raise ValueError(f"{url} is larger than {MAX_DOWNLOAD_BYTES // 1_000_000} MB")
+        return body.getvalue(), r.headers
+
+
+def _download(url: str) -> bytes:
+    return _get(url)[0]
 
 
 def load_github(owner: str, repo: str, ref: str | None = None) -> list[Document]:

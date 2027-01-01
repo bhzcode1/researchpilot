@@ -89,6 +89,9 @@ def _thread_key(user_id: str, thread_id: str) -> str:
 
 
 def _client_ip(request: Request) -> str:
+    header = get_settings().client_ip_header
+    if header and (ip := request.headers.get(header, "").strip()):
+        return ip[:64]
     return request.client.host if request.client else "unknown"
 
 
@@ -256,8 +259,6 @@ def ingest_source(
             raise HTTPException(413, f"PDF is larger than {MAX_PDF_MB} MB")
         name = re.sub(r"[^\w.-]", "_", Path(file.filename).name)  # no paths from the client
         path = UPLOADS / user_id / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
         source = str(path)
     else:
         source = url.strip()
@@ -265,9 +266,15 @@ def ingest_source(
         if not source.lower().startswith(("http://", "https://")):
             raise HTTPException(422, "url must start with http:// or https://")
     try:
+        if file:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
         r = ingest(source, user_id)
     except Exception as e:  # bad URL, blocked transcript, unreadable PDF
         raise HTTPException(422, f"Could not ingest: {e}") from e
+    finally:
+        if file:  # only the extracted text is kept, in the database
+            path.unlink(missing_ok=True)
     return {"source": name if file else source, **r}
 
 

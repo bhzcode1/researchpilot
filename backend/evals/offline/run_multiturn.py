@@ -94,7 +94,9 @@ def main() -> None:
         return
     ensure_dataset(client, args.dataset, input_keys=INPUTS)
     ingest_corpus()
-    s = get_settings().model_copy(update={"daily_token_budget_per_user": 10**12})
+    s = get_settings().model_copy(
+        update={"daily_token_budget_per_user": 10**12, "daily_token_budget_total": 0}
+    )
     judge = args.judge or s.judge_model
     graph = build_graph(settings=s)  # in-memory checkpointer: each conversation is one thread
     ctx = UserContext(user_id=eval_user())
