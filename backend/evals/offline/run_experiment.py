@@ -160,9 +160,11 @@ def summarize(client: Client, experiment: str, judge: str | None = None) -> dict
     runs = list(client.list_runs(project_name=experiment, is_root=True))
     ok = {r.id: r.reference_example_id for r in runs if not r.error}
     per_example = defaultdict(lambda: defaultdict(list))  # key -> example -> scores
+    per_run = defaultdict(lambda: defaultdict(list))  # run -> key -> scores
     for f in client.list_feedback(run_ids=list(ok)):
         if f.score is not None:
             per_example[f.key][ok[f.run_id]].append(float(f.score))
+            per_run[f.run_id][f.key].append(float(f.score))
 
     reps = Counter(ok.values())
     secs = [(r.end_time - r.start_time).total_seconds() for r in runs if not r.error and r.end_time]
@@ -191,9 +193,39 @@ def summarize(client: Client, experiment: str, judge: str | None = None) -> dict
         print("performance (from run outputs; per run):")
         for key, v in perf.items():
             print(f"  {key:<16}{v['mean']:>10.4g}  [{v['ci95'][0]:.4g}, {v['ci95'][1]:.4g}]")
+    summary["per_question"] = per_question(client, runs, per_run)
     REPORTS.mkdir(exist_ok=True)
     (REPORTS / f"{experiment}.json").write_text(json.dumps(summary, indent=2))
     return summary
+
+
+QUESTION_KEYS = ("hit@5", "false_refusal", "correctness", "groundedness")
+
+
+def per_question(client: Client, runs: list, scores: dict) -> list[dict]:
+    """One row per example and repetition, failed runs included; None = not scored.
+
+    LangSmith stores no repetition number, so repetitions are numbered by start time.
+    """
+    ids = list({r.reference_example_id for r in runs})
+    examples = client.list_examples(example_ids=ids) if ids else []
+    golden = {e.id: (e.metadata or {}).get("golden_id") for e in examples}
+    seen: Counter = Counter()
+    rows = []
+    for r in sorted(runs, key=lambda r: r.start_time):
+        seen[r.reference_example_id] += 1
+        got = scores.get(r.id, {})
+        rows.append(
+            {
+                "golden_id": golden.get(r.reference_example_id),
+                "repetition": seen[r.reference_example_id],
+                "failed": bool(r.error),
+                # mean: a re-judged run has several scores per key, averaged as in the summary
+                **{k: statistics.fmean(got[k]) if k in got else None for k in QUESTION_KEYS},
+                "latency_s": (r.end_time - r.start_time).total_seconds() if r.end_time else None,
+            }
+        )
+    return sorted(rows, key=lambda row: (row["golden_id"] or "", row["repetition"]))
 
 
 PERF_KEYS = ("model_calls", "cache_hits", "total_tokens", "cost_usd")
