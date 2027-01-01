@@ -1,6 +1,5 @@
 """Retrievers (E2 variants). Every one is scoped to a single user."""
 
-import re
 from functools import lru_cache, partial
 
 import sqlalchemy as sa
@@ -16,6 +15,7 @@ from app.core.prompts import MULTI_QUERY_PROMPT
 from app.ingest.embed import get_embeddings
 from app.ingest.splitters import split
 from app.rag.store import TABLE, get_vector_store, sql_engine
+from app.rag.text import split_words
 
 
 def _require(user_id: str) -> None:
@@ -33,7 +33,7 @@ def get_retriever(user_id: str, k: int = 5) -> BaseRetriever:
 def tokenize(text: str) -> list[str]:
     # split on "_" too: "warmup_steps" must match "warmup" (+0.03 hit@5 on golden-v3 dev).
     # Snowball stemming was tried and lost (-0.06 MRR), so words stay unstemmed.
-    return re.findall(r"[^\W_]+", text.lower())
+    return split_words(text.lower())
 
 
 def load_user_chunks(user_id: str) -> list[Document]:
