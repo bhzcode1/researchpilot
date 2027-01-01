@@ -1,0 +1,55 @@
+name: exp
+on:
+  push:
+    branches: ["exp/**"]
+env:
+  LARGE_MODEL: groq:unused
+  SMALL_MODEL: groq:unused
+  GROQ_API_KEY: unused
+  LANGSMITH_TRACING: "false"
+jobs:
+  memory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    services: &svc
+      postgres:
+        image: pgvector/pgvector:pg17
+        env: {POSTGRES_USER: postgres, POSTGRES_PASSWORD: postgres, POSTGRES_DB: researchpilot}
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres -d researchpilot" --health-interval 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -q -f Dockerfile.api -t rp .
+      - name: measure
+        run: |
+          db=1
+          go() { # memory cpus batch threads extra
+            echo "=== mem=$1 cpus=$2 batch=${3:-default} threads=${4:-default} omp=${5:-}"
+            docker run --rm --network host --memory=$1 --memory-swap=$1 --cpus=$2 \
+              -e LARGE_MODEL -e SMALL_MODEL -e GROQ_API_KEY -e LANGSMITH_TRACING -e EMB_BATCH=$3 -e TORCH_THREADS=$4 ${5:+-e OMP_NUM_THREADS=$5} \
+              -e REDIS_URL=redis://localhost:6379/$db rp python -m exp.mem 2>&1 | grep -vi warn | tail -14
+            echo "exit ${PIPESTATUS[0]}"; db=$((db+1))
+          }
+          go 4g 2 "" ""
+          go 4g 2 4 2
+          go 4g 2 1 2
+          go 1g 2 "" ""
+          go 1g 2 4 2
+          go 512m 1 "" ""
+          go 512m 1 4 1
+          go 4g 1 "" 32 32
+          go 4g 1 4 1
+  search:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults: {run: {working-directory: backend}}
+    services: *svc
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - run: uv sync --frozen
+      - run: uv run python -m exp.search
