@@ -1,4 +1,5 @@
 import json
+import os
 
 import pytest
 from fastapi.testclient import TestClient
@@ -178,22 +179,25 @@ def test_delete_document_is_scoped_to_the_authenticated_user(monkeypatch):
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_uploaded_pdf_is_removed_after_ingest(monkeypatch, tmp_path, fails):
+def test_uploads_use_their_own_file_which_is_removed(monkeypatch, fails):
     seen = []
 
-    def ingest(source, user_id):
-        seen.append(open(source, "rb").read())
+    def ingest(source, user_id, path):
+        seen.append((source, path, open(path, "rb").read()))
         if fails:
             raise ValueError("unreadable")
         return {"doc_id": "d1", "chunks": 1}
 
-    monkeypatch.setattr("app.main.UPLOADS", tmp_path)
     monkeypatch.setattr("app.ingest.pipeline.ingest", ingest)
     files = {"file": ("my cv.pdf", b"%PDF private", "application/pdf")}
-    r = client.post("/ingest", files=files, headers=AUTH)
-    assert r.status_code == (422 if fails else 200)
-    assert seen == [b"%PDF private"]
-    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+    for _ in range(2):
+        r = client.post("/ingest", files=files, headers=AUTH)
+        assert r.status_code == (422 if fails else 200)
+    (source_a, path_a, body), (source_b, path_b, _) = seen
+    assert body == b"%PDF private"
+    assert source_a == source_b  # same document...
+    assert path_a != path_b  # ...but simultaneous uploads can't touch each other's file
+    assert not os.path.exists(path_a) and not os.path.exists(path_b)
 
 
 def test_session_limit_uses_the_visitor_ip_only_from_the_configured_header(monkeypatch):

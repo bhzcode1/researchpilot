@@ -46,6 +46,32 @@ def test_reingest_same_source_adds_nothing(stores):
     assert len(vs.store) == first["chunks"]
 
 
+def test_path_is_read_but_source_names_the_document(stores, monkeypatch):
+    vs, rm = stores
+    read = []
+    monkeypatch.setattr(pipeline, "load", lambda p: read.append(p) or PAGES[:1])
+    a = pipeline.ingest("cv.pdf", "u1", vs, rm, path="/tmp/1/upload.pdf")
+    b = pipeline.ingest("cv.pdf", "u1", vs, rm, path="/tmp/2/upload.pdf")
+    assert read == ["/tmp/1/upload.pdf", "/tmp/2/upload.pdf"]
+    assert a["doc_id"] == b["doc_id"] and b["num_added"] == 0
+
+
+@pytest.mark.parametrize("redis_url", ["", "disabled", "redis://localhost:6379/0"])
+def test_embeddings_use_small_batches_and_work_without_redis(monkeypatch, redis_url):
+    from app.core.config import Settings
+    from app.ingest import embed
+
+    s = Settings(redis_url=redis_url, embedding_model="huggingface:m")
+    monkeypatch.setattr(embed, "get_settings", lambda: s)
+    monkeypatch.setattr("app.core.ratelimit.get_settings", lambda: s)
+    seen = {}
+    fake = DeterministicFakeEmbedding(size=8)
+    monkeypatch.setattr(embed, "init_embeddings", lambda m, **kw: seen.update(kw) or fake)
+    model = embed.get_embeddings.__wrapped__()
+    assert seen == {"encode_kwargs": {"batch_size": 4}}
+    assert (model is fake) == (not redis_url.startswith("redis://"))
+
+
 def test_same_source_for_two_users_is_stored_separately(stores):
     vs, rm = stores
     a = pipeline.ingest("a.pdf", "u1", vs, rm)

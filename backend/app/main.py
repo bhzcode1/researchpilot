@@ -258,8 +258,8 @@ def ingest_source(
         if len(data) > MAX_PDF_MB * 1_000_000:
             raise HTTPException(413, f"PDF is larger than {MAX_PDF_MB} MB")
         name = re.sub(r"[^\w.-]", "_", Path(file.filename).name)  # no paths from the client
-        path = UPLOADS / user_id / name
-        source = str(path)
+        # names the document, so re-uploading a file updates it; nothing is stored at this path
+        source = str(UPLOADS / user_id / name)
     else:
         source = url.strip()
         # the loader also reads local paths (eval setup docs): never let a client name one
@@ -267,14 +267,15 @@ def ingest_source(
             raise HTTPException(422, "url must start with http:// or https://")
     try:
         if file:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-        r = ingest(source, user_id)
+            # own folder per upload, removed afterwards: only the text is kept, in the database
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "upload.pdf"
+                path.write_bytes(data)
+                r = ingest(source, user_id, path=str(path))
+        else:
+            r = ingest(source, user_id)
     except Exception as e:  # bad URL, blocked transcript, unreadable PDF
         raise HTTPException(422, f"Could not ingest: {e}") from e
-    finally:
-        if file:  # only the extracted text is kept, in the database
-            path.unlink(missing_ok=True)
     return {"source": name if file else source, **r}
 
 
