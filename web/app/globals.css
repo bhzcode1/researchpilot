@@ -616,6 +616,17 @@ a:focus-visible,
   color: var(--ink);
 }
 
+/* Touch screens can't hover to reveal the button, and need a finger-sized target.
+   The negative margin lets it fill the row's padding without making the row taller. */
+@media (hover: none), (max-width: 640px) {
+  .source-remove {
+    width: 40px;
+    height: 40px;
+    margin: -8px -9px -8px 0;
+    opacity: 1;
+  }
+}
+
 .sidebar-empty {
   margin: 12px 4px 0;
   font-size: 12px;
