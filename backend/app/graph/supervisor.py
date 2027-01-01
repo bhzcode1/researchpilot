@@ -1,6 +1,7 @@
 """Supervisor: the small model picks the next specialist; code rules bound the loop."""
 
 from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.constants import TAG_NOSTREAM
 
 from app.core.prompts import SUPERVISOR_SYSTEM
 from app.graph.state import ResearchState
@@ -48,7 +49,10 @@ def make_supervisor_node(router):
         elif it == MAX_ITERATIONS:
             nxt = "writer"  # last chance to turn what we have into a report
         else:
-            nxt = router.invoke([("system", SUPERVISOR_SYSTEM), ("human", progress(state))]).next
+            nxt = router.invoke(
+                [("system", SUPERVISOR_SYSTEM), ("human", progress(state))],
+                {"tags": [TAG_NOSTREAM]},  # routing JSON is internal: keep it out of /chat
+            ).next
             if nxt == "analyst" and not state.get("findings"):
                 nxt = "researcher"  # the analyst only works on findings (dev: 3/18 routed it first)
             # a second pass only when the first found nothing (dev: re-research with findings was
