@@ -47,7 +47,11 @@ def main() -> None:
     ingest_corpus()  # search_documents runs against the eval corpus
     s = get_settings()
     # the eval user must never hit the per-user token budget mid-run
-    agent = build_researcher(settings=s.model_copy(update={"daily_token_budget_per_user": 10**12}))
+    agent = build_researcher(
+        settings=s.model_copy(
+            update={"daily_token_budget_per_user": 10**12, "daily_token_budget_total": 0}
+        )
+    )
     ctx = UserContext(user_id=eval_user())
 
     def run(question: str) -> dict:

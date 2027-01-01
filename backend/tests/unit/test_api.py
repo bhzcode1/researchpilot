@@ -8,6 +8,7 @@ from test_researcher import REPORT, SETTINGS, FakeModel, FakeRedis, call
 
 from app.api import health as health_checks
 from app.core.auth import new_user_id, sign_token
+from app.core.config import get_settings
 from app.graph.build import build_graph
 from app.main import app, get_graph
 
@@ -174,3 +175,32 @@ def test_delete_document_is_scoped_to_the_authenticated_user(monkeypatch):
         ).all()
     assert rows == [("k2", USER, "d2"), ("k3", "other", "d1")]
     assert client.delete("/documents/d1", headers=AUTH).status_code == 404
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_uploaded_pdf_is_removed_after_ingest(monkeypatch, tmp_path, fails):
+    seen = []
+
+    def ingest(source, user_id):
+        seen.append(open(source, "rb").read())
+        if fails:
+            raise ValueError("unreadable")
+        return {"doc_id": "d1", "chunks": 1}
+
+    monkeypatch.setattr("app.main.UPLOADS", tmp_path)
+    monkeypatch.setattr("app.ingest.pipeline.ingest", ingest)
+    files = {"file": ("my cv.pdf", b"%PDF private", "application/pdf")}
+    r = client.post("/ingest", files=files, headers=AUTH)
+    assert r.status_code == (422 if fails else 200)
+    assert seen == [b"%PDF private"]
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+
+
+def test_session_limit_uses_the_visitor_ip_only_from_the_configured_header(monkeypatch):
+    seen = []
+    monkeypatch.setattr("app.main.ratelimit.allow", lambda scope, who, *a: seen.append(who) or True)
+    headers = {"X-Real-IP": "203.0.113.9"}
+    client.post("/auth/session", headers=headers)
+    monkeypatch.setattr(get_settings(), "client_ip_header", "X-Real-IP")
+    client.post("/auth/session", headers=headers)
+    assert seen == ["testclient", "203.0.113.9"]

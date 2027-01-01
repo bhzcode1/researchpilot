@@ -91,7 +91,12 @@ def main() -> None:
     overrides = dict(kv.split("=", 1) for kv in args.set)
     # validated (model_copy would keep "false" as a truthy string)
     s = Settings.model_validate(
-        {**get_settings().model_dump(), "daily_token_budget_per_user": 10**12, **overrides}
+        {
+            **get_settings().model_dump(),
+            "daily_token_budget_per_user": 10**12,
+            "daily_token_budget_total": 0,
+            **overrides,
+        }
     )
     ctx = UserContext(user_id=eval_user())
     if args.target == "graph":

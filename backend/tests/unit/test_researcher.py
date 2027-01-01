@@ -5,8 +5,13 @@ from langchain_core.runnables import RunnableLambda
 from langgraph.types import Command
 
 import app.tools.doc_search as doc_search
-from app.agents.middleware import BUDGET_REACHED, TokenBudgetMiddleware
+from app.agents.middleware import (
+    BUDGET_REACHED,
+    TOTAL_BUDGET_REACHED,
+    TokenBudgetMiddleware,
+)
 from app.agents.researcher import build_researcher, researcher_tools
+from app.core import ratelimit
 from app.core.config import Settings
 from app.core.schemas import Report, UserContext
 
@@ -89,7 +94,7 @@ def test_searches_documents_then_returns_cited_report(monkeypatch):
     out = a.invoke({"messages": [("user", "What does LoRA freeze?")]}, CFG, context=CTX)
     assert seen == ["u1"]
     assert out["structured_response"] == Report.model_validate(REPORT)
-    assert sum(redis.values()) == 20  # both model calls counted against u1
+    assert redis[TokenBudgetMiddleware.key("u1")] == 20  # both model calls counted against u1
 
 
 def test_budget_exhausted_stops_before_model_call():
@@ -97,6 +102,34 @@ def test_budget_exhausted_stops_before_model_call():
     a = agent(redis=redis)  # no scripted messages: a model call would raise
     out = a.invoke({"messages": [("user", "hi")]}, CFG, context=CTX)
     assert out["messages"][-1].content == BUDGET_REACHED
+
+
+def test_app_wide_budget_stops_a_fresh_user():
+    redis = FakeRedis({TokenBudgetMiddleware.total_key(): SETTINGS.daily_token_budget_total})
+    a = agent(redis=redis)  # u1 has used nothing today
+    out = a.invoke({"messages": [("user", "hi")]}, CFG, context=CTX)
+    assert out["messages"][-1].content == TOTAL_BUDGET_REACHED
+
+
+def test_usage_counts_towards_both_budgets():
+    redis = FakeRedis()
+    agent(call("Report", {**REPORT, "findings": []}, 1), redis=redis).invoke(
+        {"messages": [("user", "hi")]}, CFG, context=CTX
+    )
+    assert redis[TokenBudgetMiddleware.key("u1")] == redis[TokenBudgetMiddleware.total_key()] == 10
+
+
+def test_budget_holds_when_redis_is_disabled(monkeypatch):
+    monkeypatch.setattr(ratelimit, "_client", lambda: None)
+    monkeypatch.setattr(ratelimit, "_memory", ratelimit._Memory())
+    a = build_researcher(
+        FakeModel(messages=iter([call("Report", {**REPORT, "findings": []}, 1, tokens=100)])),
+        settings=SETTINGS,
+    )
+    first = a.invoke({"messages": [("user", "hi")]}, CFG, context=CTX)
+    assert first["structured_response"].summary == REPORT["summary"]  # chat works
+    again = a.invoke({"messages": [("user", "hi")]}, CFG, context=CTX)
+    assert again["messages"][-1].content == BUDGET_REACHED
 
 
 def test_draft_email_waits_for_human_approval():

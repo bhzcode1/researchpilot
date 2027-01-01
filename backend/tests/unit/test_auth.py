@@ -1,3 +1,5 @@
+import pytest
+
 from app.core import auth, ratelimit
 
 
@@ -25,8 +27,8 @@ def test_rate_limit_counts_within_window(monkeypatch):
         def __init__(self):
             self.values = {}
 
-        def incr(self, key):
-            self.values[key] = self.values.get(key, 0) + 1
+        def incrby(self, key, n):
+            self.values[key] = self.values.get(key, 0) + n
             return self.values[key]
 
         def expire(self, key, seconds):
@@ -40,10 +42,20 @@ def test_rate_limit_counts_within_window(monkeypatch):
     assert ratelimit.allow("chat", "u", 0)  # 0 disables
 
 
-def test_rate_limit_fails_open_when_redis_is_down(monkeypatch):
-    class Down:
-        def incr(self, key):
-            raise RuntimeError("redis down")
+class Down:
+    def incrby(self, key, n):
+        raise RuntimeError("redis down")
 
-    monkeypatch.setattr(ratelimit, "_client", lambda: Down())
-    assert ratelimit.allow("chat", "u", 1) is True
+    get = incrby
+
+
+@pytest.mark.parametrize("client", [None, Down()], ids=["disabled", "down"])
+def test_limits_still_hold_without_redis(monkeypatch, client):
+    monkeypatch.setattr(ratelimit, "_client", lambda: client)
+    monkeypatch.setattr(ratelimit, "_memory", ratelimit._Memory())
+    monkeypatch.setattr(ratelimit.time, "time", lambda: 1000.0)
+    assert [ratelimit.allow("chat", "u", 2) for _ in range(3)] == [True, True, False]
+    assert ratelimit.allow("chat", "other", 2)
+    monkeypatch.setattr(ratelimit.time, "time", lambda: 1100.0)  # next window
+    assert ratelimit.allow("chat", "u", 2)
+    assert len(ratelimit._memory._counts) == 1  # expired counters don't pile up
