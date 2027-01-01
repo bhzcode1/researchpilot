@@ -27,22 +27,18 @@ jobs:
       - name: measure
         run: |
           db=1
-          go() { # memory cpus batch threads extra
-            echo "=== mem=$1 cpus=$2 batch=${3:-default} threads=${4:-default} omp=${5:-}"
+          go() {
+            echo "=== $3 mem=$1 cpus=$2 redis=${4:-on}"
             docker run --rm --network host --memory=$1 --memory-swap=$1 --cpus=$2 \
-              -e LARGE_MODEL -e SMALL_MODEL -e GROQ_API_KEY -e LANGSMITH_TRACING -e EMB_BATCH=$3 -e TORCH_THREADS=$4 ${5:+-e OMP_NUM_THREADS=$5} \
-              -e REDIS_URL=redis://localhost:6379/$db rp python -m exp.mem 2>&1 | grep -vi warn | tail -14
+              -e LARGE_MODEL -e SMALL_MODEL -e GROQ_API_KEY -e LANGSMITH_TRACING \
+              -e REDIS_URL=${4:-redis://localhost:6379/$db} rp python -m exp.mem $3 2>&1 | grep -vi warn | tail -14
             echo "exit ${PIPESTATUS[0]}"; db=$((db+1))
           }
-          go 4g 2 "" ""
-          go 4g 2 4 2
-          go 4g 2 1 2
-          go 1g 2 "" ""
-          go 1g 2 4 2
-          go 512m 1 "" ""
-          go 512m 1 4 1
-          go 4g 1 "" 32 32
-          go 4g 1 4 1
+          go 1g 1 one
+          go 1g 1 long
+          go 1g 1 two
+          go 1g 1 three
+          go 1g 1 one disabled
   search:
     runs-on: ubuntu-latest
     timeout-minutes: 30
