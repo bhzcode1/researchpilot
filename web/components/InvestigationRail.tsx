@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { formatSourceLabel, type Citation, type Report, type TraceEvent } from "../lib/types";
 import {
   IconArrowUpRight,
@@ -38,6 +38,16 @@ export function InvestigationRail({
   activeCitation,
   onSelectCitation,
 }: InvestigationRailProps) {
+  useEffect(() => {
+    if (!open) return;
+    function closeOnEscape(e: KeyboardEvent) {
+      // isComposing: Escape is cancelling an IME suggestion, not the panel
+      if (e.key === "Escape" && !e.isComposing) onClose();
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open, onClose]);
+
   return (
     <>
       {open && <div className="rail-backdrop" onClick={onClose} aria-hidden="true" />}
