@@ -1,5 +1,6 @@
 """Embedding model, cached in Redis so re-ingesting or re-running evals skips recomputation."""
 
+import threading
 from functools import lru_cache
 
 from langchain.embeddings import init_embeddings
@@ -11,8 +12,16 @@ from app.core import ratelimit
 from app.core.config import get_settings
 
 
-@lru_cache
+_loading = threading.Lock()
+
+
 def get_embeddings() -> Embeddings:
+    with _loading:  # lru_cache alone lets simultaneous first calls each load the model
+        return _load()
+
+
+@lru_cache
+def _load() -> Embeddings:
     s = get_settings()
     kwargs = {}
     if s.embedding_model.startswith("huggingface:"):

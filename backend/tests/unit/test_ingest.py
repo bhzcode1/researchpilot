@@ -67,9 +67,34 @@ def test_embeddings_use_small_batches_and_work_without_redis(monkeypatch, redis_
     seen = {}
     fake = DeterministicFakeEmbedding(size=8)
     monkeypatch.setattr(embed, "init_embeddings", lambda m, **kw: seen.update(kw) or fake)
-    model = embed.get_embeddings.__wrapped__()
+    model = embed._load.__wrapped__()
     assert seen == {"encode_kwargs": {"batch_size": 4}}
     assert (model is fake) == (not redis_url.startswith("redis://"))
+
+
+def test_simultaneous_first_uploads_load_the_model_once(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.core.config import Settings
+    from app.ingest import embed
+
+    loads = []
+
+    def slow_load(model, **kw):
+        loads.append(model)
+        time.sleep(0.05)
+        return DeterministicFakeEmbedding(size=8)
+
+    s = Settings(redis_url="")
+    monkeypatch.setattr(embed, "get_settings", lambda: s)
+    monkeypatch.setattr("app.core.ratelimit.get_settings", lambda: s)
+    monkeypatch.setattr(embed, "init_embeddings", slow_load)
+    embed._load.cache_clear()
+    with ThreadPoolExecutor(4) as pool:
+        models = list(pool.map(lambda _: embed.get_embeddings(), range(4)))
+    embed._load.cache_clear()
+    assert len(loads) == 1 and len({id(m) for m in models}) == 1
 
 
 def test_same_source_for_two_users_is_stored_separately(stores):
