@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.core.prompts import GRADE_PROMPT
 from app.core.schemas import Report
+from app.rag.text import split_words
 
 # Lowest share of a quote's word 3-grams that must appear in the cited chunk. Week 1 outputs:
 # every honest citation scored >= 0.5 (PDF hyphenation, ligatures and "..." omissions cost a few
@@ -41,7 +42,7 @@ def grade_docs(question: str, docs: list[Document], llm) -> list[Document]:
 def _words(text: str) -> list[str]:
     text = unicodedata.normalize("NFKC", text).lower()  # NFKC: "ﬁ" ligature -> "fi"
     text = re.sub(r"[-_]\s*", "", text)  # "pre- training" / "pre-training" / "BERT_LARGE"
-    return re.findall(r"[a-z0-9]+", text)
+    return split_words(text)
 
 
 def quote_support(quote: str, chunk: str) -> float:

@@ -228,3 +228,34 @@ def test_tokenize_splits_snake_case_so_words_match():
         "steps",
         "4000",
     ]
+
+
+HINDI = "ध्यान तंत्र मॉडल को लंबे वाक्यों में दूर के शब्दों को जोड़ने में मदद करता है।"
+TAMIL = "கவன அமைப்பு மாதிரிக்கு நீண்ட வாக்கியங்களில் தொலைவில் உள்ள சொற்களை இணைக்க உதவுகிறது."
+
+
+@pytest.mark.parametrize("chunk", [HINDI, TAMIL], ids=["hindi", "tamil"])
+def test_quote_support_accepts_exact_indic_quotes(chunk):
+    from app.rag.grading import quote_support
+
+    assert quote_support(chunk, f"1. {chunk} (2024)") == 1.0
+
+
+def test_quote_support_rejects_invented_hindi_quote():
+    from app.rag.grading import quote_support
+
+    assert quote_support("मॉडल को दस लाख पुस्तकों पर एक सप्ताह तक प्रशिक्षित किया गया", HINDI) < 0.5
+
+
+def test_quote_support_sees_a_changed_vowel_sign():
+    from app.rag.grading import quote_support
+
+    # की/का differ only in a combining mark; dropping marks would call these the same quote
+    assert quote_support("मॉडल की गति", "मॉडल का गति") < 0.5
+
+
+def test_quote_support_judges_the_hindi_words_not_just_the_english_terms_in_them():
+    from app.rag.grading import quote_support
+
+    chunk = "BERT Large मॉडल को चार दिन तक प्रशिक्षित किया गया।"
+    assert quote_support("BERT Large ने सभी मानव विशेषज्ञों को हरा दिया", chunk) < 0.5
