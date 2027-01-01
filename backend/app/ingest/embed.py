@@ -11,7 +11,6 @@ from langchain_core.embeddings import Embeddings
 from app.core import ratelimit
 from app.core.config import get_settings
 
-
 _loading = threading.Lock()
 
 
