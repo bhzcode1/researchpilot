@@ -99,7 +99,7 @@ def test_pii_redacted_in_documents_not_in_the_users_own_message(monkeypatch):
 
     doc = Document("Contact jane@acme.example.", metadata={"chunk_id": "d_c0", "source": "n.md"})
     monkeypatch.setattr(
-        doc_search, "get_hybrid_retriever", lambda uid: RunnableLambda(lambda q: [doc])
+        doc_search, "get_hybrid_retriever", lambda uid, k: RunnableLambda(lambda q: [doc])
     )
     for guardrails, doc_redacted in ((True, True), (False, False)):
         out = run(

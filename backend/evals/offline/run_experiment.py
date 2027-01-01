@@ -17,7 +17,7 @@ from langsmith.evaluation import evaluate_existing
 from app.core.config import get_settings
 from app.ingest.splitters import CHUNKINGS
 from app.rag.chain import build_rag_chain, format_docs
-from app.rag.retrievers import RETRIEVERS
+from app.rag.retrievers import CONTEXT_K, RETRIEVERS
 from evals.corpus import eval_user, ingest_corpus
 from evals.evaluators.generation import abstention, citations, make_judges, retrieval
 from evals.offline.stats import bootstrap_ci
@@ -56,7 +56,9 @@ def main() -> None:
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--judge", default=None, help="judge model; defaults to JUDGE_MODEL")
     ap.add_argument("--retriever", default="hybrid", choices=sorted(RETRIEVERS))
-    ap.add_argument("--k", type=int, default=5)
+    ap.add_argument(
+        "--k", type=int, default=CONTEXT_K, help="chunks retrieved; hit@5 still scores the top 5"
+    )
     ap.add_argument("--chunking", default="1000-150", choices=CHUNKINGS)
     ap.add_argument(
         "--retrieval-only", action="store_true", help="score retrieval only; no LLM calls"

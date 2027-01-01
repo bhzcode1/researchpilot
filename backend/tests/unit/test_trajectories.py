@@ -35,7 +35,7 @@ def test_dataset_shape():
 def test_trace_graph_sees_tools_inside_the_specialists(monkeypatch):
     doc = Document("LoRA freezes weights.", metadata={"chunk_id": "d1_c3", "source": "lora.pdf"})
     monkeypatch.setattr(
-        doc_search, "get_hybrid_retriever", lambda uid: RunnableLambda(lambda q: [doc])
+        doc_search, "get_hybrid_retriever", lambda uid, k: RunnableLambda(lambda q: [doc])
     )
     g, _ = graph(
         ["researcher", "analyst", "writer"],

@@ -25,7 +25,7 @@ def test_search_documents_uses_context_user_id_not_model_args(monkeypatch):
     monkeypatch.setattr(
         doc_search,
         "get_hybrid_retriever",
-        lambda uid: seen.append(uid) or RunnableLambda(lambda q: [DOC]),
+        lambda uid, k: seen.append(uid) or RunnableLambda(lambda q: [DOC]),
     )
     runtime = SimpleNamespace(context=UserContext(user_id="u1"))
     text, docs = search_documents.func("lora", runtime=runtime)

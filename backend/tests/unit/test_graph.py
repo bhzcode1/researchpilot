@@ -32,7 +32,7 @@ def graph(routes, *msgs):
 def test_routes_researcher_analyst_writer_then_finishes(monkeypatch):
     doc = Document("LoRA freezes weights.", metadata={"chunk_id": "d1_c3", "source": "lora.pdf"})
     monkeypatch.setattr(
-        doc_search, "get_hybrid_retriever", lambda uid: RunnableLambda(lambda q: [doc])
+        doc_search, "get_hybrid_retriever", lambda uid, k: RunnableLambda(lambda q: [doc])
     )
     table = "| model | frozen |\n|---|---|\n| LoRA | yes |"
     g, seen = graph(

@@ -17,6 +17,10 @@ from app.ingest.splitters import split
 from app.rag.store import TABLE, get_vector_store, sql_engine
 from app.rag.text import split_words
 
+# Chunks the model sees per search. 8 finds one more golden-v3 dev answer than 5 (hit 0.86 vs
+# 0.82, recall 0.84 vs 0.79, n=28); 10 and 12 find no more and cost more tokens.
+CONTEXT_K = 8
+
 
 def _require(user_id: str) -> None:
     if not user_id:
