@@ -74,6 +74,7 @@ jobs:
       - name: Helper
         run: |
           cat > "$RUNNER_TEMP/run.sh" <<'EOF'
+          set -o pipefail  # else `if` sees tee's status and a failed eval reads "ok"
           name=$1; shift
           log="$RUNNER_TEMP/$name.log"
           if "$@" 2>&1 | tee "$log"; then status=ok; else status=FAILED; fi
