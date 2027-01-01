@@ -259,3 +259,20 @@ def test_quote_support_judges_the_hindi_words_not_just_the_english_terms_in_them
 
     chunk = "BERT Large मॉडल को चार दिन तक प्रशिक्षित किया गया।"
     assert quote_support("BERT Large ने सभी मानव विशेषज्ञों को हरा दिया", chunk) < 0.5
+
+
+@pytest.mark.parametrize(
+    "text, words",
+    [("हिन्दी की किताब", ["हिन्दी", "की", "किताब"]), ("தமிழ் மொழி", ["தமிழ்", "மொழி"])],
+    ids=["hindi", "tamil"],
+)
+def test_tokenize_keeps_vowel_signs_inside_words(text, words):
+    assert retrievers.tokenize(text) == words
+
+
+def test_tokenize_leaves_english_tokens_unchanged():
+    # an emoji's invisible variation selector is a combining mark, but not a word
+    text = "⚠️ Don't use BERT_LARGE: naïve F1=0.9, state-of-the-art!"
+    assert retrievers.tokenize(text) == (
+        ["don", "t", "use", "bert", "large", "naïve", "f1", "0", "9", "state", "of", "the", "art"]
+    )
