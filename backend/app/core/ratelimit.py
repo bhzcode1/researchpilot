@@ -13,7 +13,7 @@ import redis
 from app.core.config import get_settings
 
 
-def _redis_url() -> str:
+def redis_url() -> str:
     url = get_settings().redis_url.strip()
     if url.lower() in {"", "none", "disabled", "false", "off", "0"}:
         return ""
@@ -22,7 +22,7 @@ def _redis_url() -> str:
 
 @lru_cache
 def _client() -> redis.Redis | None:
-    url = _redis_url()
+    url = redis_url()
     if not url:
         return None
     return redis.Redis.from_url(url, socket_connect_timeout=0.5, socket_timeout=0.5)

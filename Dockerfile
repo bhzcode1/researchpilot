@@ -9,10 +9,13 @@ COPY --from=ghcr.io/astral-sh/uv:0.12.5 /uv /bin/uv
 # HF Spaces run the container as uid 1000
 RUN useradd -m -u 1000 user
 USER user
+# OMP_NUM_THREADS: PyTorch starts one thread per core of the host, not of the container's share;
+# 32 threads on 1 CPU embedded a paper 2x slower than 1. Raise it if the container has more CPUs.
 ENV HOME=/home/user \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_NO_CACHE=1 \
+    OMP_NUM_THREADS=2 \
     PATH=/home/user/app/backend/.venv/bin:$PATH
 WORKDIR /home/user/app
 

@@ -19,8 +19,11 @@ def ingest(
     vector_store: VectorStore | None = None,
     record_manager: RecordManager | None = None,
     chunking: str = "1000-150",
+    path: str | None = None,
 ) -> dict:
     """Ingest one source for one user. Re-ingesting unchanged content adds nothing.
+
+    ``path`` is where to read it from, if not ``source`` itself (uploads use a temporary file).
 
     Returns {doc_id, chunks, num_added, num_updated, num_skipped, num_deleted}.
     """
@@ -32,7 +35,7 @@ def ingest(
         record_manager = record_manager or get_record_manager()
 
     doc_id = _hash(f"{user_id}:{source}")  # per user, so two users' copies never collide
-    chunks = split_by(load(source), chunking)
+    chunks = split_by(load(path or source), chunking)
     for i, c in enumerate(chunks):
         page = c.metadata.get("page")
         c.metadata = {
