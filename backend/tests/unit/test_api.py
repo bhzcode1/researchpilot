@@ -4,12 +4,14 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from langchain_core.output_parsers import PydanticOutputParser
 from test_graph import router
 from test_researcher import REPORT, SETTINGS, FakeModel, FakeRedis, call
 
 from app.api import health as health_checks
 from app.core.auth import new_user_id, sign_token
 from app.core.config import get_settings
+from app.core.schemas import Route
 from app.graph.build import build_graph
 from app.main import app, get_graph
 
@@ -55,6 +57,22 @@ def test_chat_streams_steps_then_report():
     assert "token" in names
     assert ("step", {"node": "supervisor", "next": "writer"}) in ev
     assert ev[-1][1]["report"]["summary"] == REPORT["summary"]
+
+
+def test_routing_decision_is_not_streamed_as_text():
+    """The supervisor's structured output is internal: clients get a step event for it."""
+    report = call("Report", {**REPORT, "findings": []}, 1)
+    small = FakeModel(messages=iter([AIMessage('{"next": "writer", "reason": "Just a greeting"}')]))
+    g = build_graph(
+        FakeModel(messages=iter([report]), disable_streaming=True),
+        small | PydanticOutputParser(pydantic_object=Route),
+        settings=SETTINGS,
+        redis_client=FakeRedis(),
+    )
+    app.dependency_overrides[get_graph] = lambda: g
+    ev = events(client.post("/chat", json={**IDS, "message": "hi"}, headers=AUTH))
+    assert ("step", {"node": "supervisor", "next": "writer"}) in ev
+    assert "".join(d["text"] for e, d in ev if e == "token") == REPORT["summary"]
 
 
 def test_approval_pauses_then_resumes_and_is_scoped_to_the_user():
