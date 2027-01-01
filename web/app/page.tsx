@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ApprovalCheckpoint } from "../components/ApprovalCheckpoint";
 import {
   BrandMark,
@@ -23,6 +23,7 @@ import { MessageStream } from "../components/MessageStream";
 import { PromptComposer } from "../components/PromptComposer";
 import { Sidebar } from "../components/Sidebar";
 import { errorText, streamPost } from "../lib/sse";
+import { addMessage } from "../lib/threads";
 import {
   detectSourceKind,
   formatSourceLabel,
@@ -41,6 +42,9 @@ const ORB_VIDEO =
 
 type Session = { user_id: string; token: string };
 type ViewMode = "chat" | "overview";
+
+/** Shared so an empty chat keeps the same array between renders. */
+const NO_MSGS: Msg[] = [];
 
 const SESSION_KEY = "rp-session";
 const THREADS_KEY = "rp-threads";
@@ -123,7 +127,7 @@ export default function Home() {
   const user = session?.user_id ?? "";
   const token = session?.token ?? "";
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
-  const [msgs, setMsgs] = useState<Msg[]>([]);
+  const msgs = threads.find((t) => t.id === threadId)?.msgs ?? NO_MSGS;
   const [sources, setSources] = useState<SourceItem[]>([]);
   const [trail, setTrail] = useState<TraceEvent[]>([]);
   const [liveText, setLiveText] = useState("");
@@ -244,26 +248,9 @@ export default function Home() {
     scrollEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
   }, [msgs, trail.length, busy, pending]);
 
-  const syncThread = useCallback((id: string, nextMsgs: Msg[]) => {
-    if (nextMsgs.length === 0) return;
-    const firstUser = nextMsgs.find((m) => m.role === "user")?.text ?? "Untitled inquiry";
-    const title = firstUser.length > 44 ? `${firstUser.slice(0, 44)}…` : firstUser;
-    setThreads((prev) => {
-      const filtered = prev.filter((t) => t.id !== id);
-      return [{ id, title, updatedAt: Date.now(), msgs: nextMsgs }, ...filtered].slice(0, 20);
-    });
-  }, []);
-
-  const appendMsg = useCallback(
-    (msg: Msg, targetThread: string) => {
-      setMsgs((prev) => {
-        const next = [...prev, msg];
-        syncThread(targetThread, next);
-        return next;
-      });
-    },
-    [syncThread]
-  );
+  function appendMsg(msg: Msg, targetThread: string) {
+    setThreads((prev) => addMessage(prev, targetThread, msg, Date.now()));
+  }
 
   async function ingest(form: FormData, source: string) {
     if (!user || !token) return;
@@ -516,7 +503,6 @@ export default function Home() {
   function startNewThread() {
     abortRef.current?.abort();
     setThreadId(crypto.randomUUID());
-    setMsgs([]);
     setTrail([]);
     setPending(null);
     setCitation(null);
@@ -531,7 +517,6 @@ export default function Home() {
     if (!found) return;
     abortRef.current?.abort();
     setThreadId(found.id);
-    setMsgs(found.msgs);
     setTrail([]);
     setPending(null);
     setCitation(null);
