@@ -36,9 +36,9 @@ def build_rag_chain(
     answer model. Citations whose quote isn't in the cited chunk are dropped afterwards.
     """
     if retriever is None:
-        from app.rag.retrievers import get_hybrid_retriever
+        from app.rag.retrievers import CONTEXT_K, get_hybrid_retriever
 
-        retriever = get_hybrid_retriever(user_id)  # E2 winner (golden-v1 dev)
+        retriever = get_hybrid_retriever(user_id, k=CONTEXT_K)  # E2 winner (golden-v1 dev)
     if llm is None or (grade and grader_llm is None):
         from app.core.llm import get_llm
 

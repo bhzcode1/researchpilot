@@ -43,7 +43,7 @@ def test_researcher_node_writes_findings(monkeypatch):
     monkeypatch.setattr(
         doc_search,
         "get_hybrid_retriever",
-        lambda uid: seen.append(uid) or RunnableLambda(lambda q: [doc]),
+        lambda uid, k: seen.append(uid) or RunnableLambda(lambda q: [doc]),
     )
     agent = build_researcher(
         **fake(call("search_documents", {"query": "lora"}, 1), call("Report", REPORT, 2)),

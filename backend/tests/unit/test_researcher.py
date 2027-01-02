@@ -85,7 +85,7 @@ def test_searches_documents_then_returns_cited_report(monkeypatch):
     monkeypatch.setattr(
         doc_search,
         "get_hybrid_retriever",
-        lambda uid: seen.append(uid) or RunnableLambda(lambda q: [DOC]),
+        lambda uid, k: seen.append(uid) or RunnableLambda(lambda q: [DOC]),
     )
     redis = FakeRedis()
     a = agent(
